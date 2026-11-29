@@ -234,6 +234,11 @@ h2 { font-size: 17px; margin: 18px 0 6px; }
 .pole-gap .pl-nupud > * + * { margin-top: 6px; }
 .pole-gap .nupud > * { margin: 0 8px 8px 0; }
 .pole-gap .g-osad > * { margin: 0 6px 6px 0; }
+/* 2.75 TUNDMATU: kood, mida andmetes pole (tõenäoliselt valesti loetud) */
+.lo-tundmatu { margin-top: 8px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--punane); color: var(--punane); }
+.lo-tundmatu > div { color: var(--tekst); margin-top: 4px; font-size: 14px; }
+.lo-tundmatu .nupud { margin-top: 8px; }
+.valitud-toode.lo-tundmatu-valitud { border: 2px solid var(--punane); background: transparent; }
 </style>
 </head>
 <body>
@@ -1532,6 +1537,20 @@ function skanniTooraine() {
 /* ---------- Inventuur ---------- */
 let invToode = null, invMuuda = null;
 
+// 2.75 TUNDMATU: kood, mida andmetes pole, on enamasti valesti loetud ribakood. Lisamiseks kaks kontrolli:
+// 1) kirjuta pakendil olev number käsitsi, 2) kinnita. Käsitsi kirjutatud number võib leida ka õige toote.
+// -> null (loobus) | { toode } (käsitsi number leidis toote) | { kood } (lisa tundmatu koodina)
+function kysiTundmatu(kood) {
+  const sisse = prompt(`Koodi ${kood} andmetes pole – tõenäoliselt loeti ribakood valesti.\n\nKui toode on tõesti olemas, kirjuta pakendil olev number käsitsi:`, '');
+  if (sisse === null) return null;
+  const k = normKood(sisse);
+  if (!k) { naita('Numbrit ei sisestatud – ei lisatud', true); return null; }
+  const t = leiaToode(k);
+  if (t) return { toode: t };
+  if (!confirm(`Ka koodi ${k} andmetes pole.\n\nLisan selle tundmatu koodina?\nRida saab märgi ⚠ tundmatu ja see tuleb enne Buumi viimist üle vaadata.`)) return null;
+  return { kood: k };
+}
+
 function renderInventuur() {
   renderInvSeansiInfo(); renderReaKaupa();
   const seanss = $('iSeanss').value.trim();
@@ -1548,7 +1567,7 @@ function renderInventuur() {
   $('iNimekiri').innerHTML = read.length ? read.map(r => {
     const t = IX && IX.tooted.get(r.kood);
     return `<div class="inv-rida">
-      <div><b>${esc(r.kood)}</b>${r.koht ? ' · ' + esc(r.koht) : ''}<div class="hall">${esc(t ? t.nimi : '')}</div>
+      <div><b>${esc(r.kood)}</b>${r.koht ? ' · ' + esc(r.koht) : ''}<div class="hall">${t ? esc(t.nimi) : '<span style="color:var(--punane)">⚠ tundmatu kood (pole andmetes)</span>'}</div>
         <div class="ootel">${new Date(r.aeg).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' })} · ${r.viga ? '<span style="color:var(--punane)">' + esc(r.viga) + '</span>' : r.saadetud ? 'saadetud' : 'saatmata'}</div></div>
       <div class="kogus">${fmtNr(r.kogus)}</div>
       <div class="tegevused"><button class="nupp vaike" data-invmuuda="${r.id}">Paranda</button><button class="nupp vaike ohtlik" data-invkustuta="${r.id}">Kustuta</button></div>
@@ -1591,8 +1610,11 @@ function invLisa() {
     // 2.58: tundmatu kood (nt karbikood, mida andmetes pole) salvestatakse koodina, nagu poe loenduses
     const kood = normKood($('iToode').value);
     if (!kood) { naita('Vali toode', true); $('iToode').focus(); return; }
-    if (!confirm(`Toodet ${kood} ei leitud andmetest. Salvestan koodina?`)) { $('iToode').focus(); return; }
-    t = { kood, nimi: '' };
+    // 2.75: kaks kontrolli – number käsitsi pakendilt + kinnitus (valesti loetud ribakood ei lähe kogemata sisse)
+    const k = kysiTundmatu(kood);
+    if (!k) { $('iToode').focus(); return; }
+    if (k.toode) { valiInvToode(k.toode); naita('Leitud: ' + k.toode.kood + ' – sisesta kogus ja vajuta uuesti Lisa'); return; }
+    t = { kood: k.kood, nimi: '' };
   }
   const kogusTekst = $('iKogus').value.trim();
   const kogus = nr(kogusTekst.replace(/\s/g, ''));
@@ -1824,7 +1846,7 @@ const ZXING_URLID = [
   'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js',
   'https://cdn.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js'
 ];
-const SK = { tagasi: null, voog: null, taimer: 0, zx: null, tootab: false, detektor: null, foto: false, qrAeg: 0, vihje: '', keelaKoht: '' };
+const SK = { eel: '', eelAeg: 0, tagasi: null, voog: null, taimer: 0, zx: null, tootab: false, detektor: null, foto: false, qrAeg: 0, vihje: '', keelaKoht: '' };
 
 function laeSkript(url) {
   return new Promise((ok, viga) => {
@@ -1864,7 +1886,7 @@ async function avaSkanner(tagasi, vihje, keelaKoht) {
     const inp = $('skannFoto'); inp.value = ''; inp.click();
     return;
   }
-  SK.foto = false; SK.qrAeg = 0;
+  SK.foto = false; SK.qrAeg = 0; SK.eel = '';
   SK.tagasi = tagasi; SK.tootab = true; SK.vihje = vihje || '';
   clearTimeout(SK.aegTaimer);   // 2.67 AKUSÄÄST: 30 s ilma skännita -> kaamera kinni
   SK.aegTaimer = setTimeout(() => { if (SK.tootab) { sulgeSkanner(); naita('Kaamera suleti akusäästuks (30 s ilma skännita)'); } }, 30000);
@@ -1887,7 +1909,7 @@ async function avaSkanner(tagasi, vihje, keelaKoht) {
         try {
           if (video.readyState >= 2) {
             const valik = valiKood(raamisTulemused(await SK.detektor.detect(video), video));   // 2.66: ainult kasti sees
-            if (valik && valik.v && (!valik.qr || epoodQrOota()) && skannLeitud(valik.v)) return;
+            if (valik && valik.v && (!valik.qr || epoodQrOota()) && lugemineKindel(valik.v, valik.f) && skannLeitud(valik.v)) return;
             if (valik && valik.muu) tundmatuQrVihje();
           }
         } catch (e) { /* üksik kaader ebaõnnestus */ }
@@ -1924,10 +1946,7 @@ async function avaSkanner(tagasi, vihje, keelaKoht) {
         (tulemus) => {
           if (!tulemus || !SK.tootab) return;
           if (!punktidRaamis(tulemus, video, 1)) return;   // 2.66: kood kastist väljas
-          const t = tulemus.getText();
-          if (epoodSlug(t)) { if (epoodQrOota()) skannLeitud(t); return; }   // e-poe QR: anna ribakoodile 0,4 s aega
-          if (onLink(t) && !onAsukohaQR(t)) { tundmatuQrVihje(); return; }
-          skannLeitud(t);
+          zxTulemus(tulemus.getText(), zxFormaat(ZX, tulemus));
         }
       );
       try { await kaivita(kaamera); }
@@ -1952,11 +1971,31 @@ async function avaSkanner(tagasi, vihje, keelaKoht) {
 }
 
 // ZXingi leitud tekst (sama loogika mõlemas ZXingi harus)
-function zxTulemus(t) {
+function zxTulemus(t, f) {
   if (!SK.tootab || !t) return;
   if (epoodSlug(t)) { if (epoodQrOota()) skannLeitud(t); return; }   // e-poe QR: anna ribakoodile 0,4 s aega
   if (onLink(t) && !onAsukohaQR(t)) { tundmatuQrVihje(); return; }
+  if (!lugemineKindel(t, f)) return;
   skannLeitud(t);
+}
+// ZXingi vorming -> sama nimi nagu BarcodeDetectoril ('qr_code', 'code_39', muu)
+function zxFormaat(ZX, tul) {
+  try {
+    const f = tul.getBarcodeFormat(), F = ZX.BarcodeFormat;
+    return f === F.QR_CODE ? 'qr_code' : f === F.CODE_39 ? 'code_39' : 'riba';
+  } catch (e) { return ''; }
+}
+// 2.75 KINDEL LUGEMINE: ribakood võetakse vastu alles siis, kui kaks järjestikust lugemist annavad sama tulemuse
+// (juhuslik valelugemine ühest kaadrist ei lähe läbi; lisaviide ~0,1–0,2 s). QR-il on oma veaparandus -> kohe.
+// Code 39 (nõrk kontrollsumma) ainult siis, kui see on olemasoleva toote või asukoha kood.
+function lugemineKindel(v, f) {
+  v = String(v || '').trim();
+  if (f === 'qr_code' || onLink(v)) return true;
+  if (f === 'code_39' && !leiaToode(v) && !onKohaKood(v)) return false;
+  const nyyd = Date.now();
+  if (SK.eel === v && nyyd - SK.eelAeg < 1500) { SK.eel = ''; return true; }
+  SK.eel = v; SK.eelAeg = nyyd;
+  return false;
 }
 // VANA-ANDROID: loe kaadrist ainult raami ala (+ varu ümber). Iga 4. kaader terve pilt, et suur QR ka leitaks.
 function zxRaamiTsukkel(ZX, video) {
@@ -1982,13 +2021,13 @@ function zxRaamiTsukkel(ZX, video) {
         cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
         ctx.drawImage(video, x, y, w, h, 0, 0, cv.width, cv.height);
         const bmp = new ZX.BinaryBitmap(new ZX.HybridBinarizer(new ZX.HTMLCanvasElementLuminanceSource(cv)));
-        let t = '';
+        let t = '', f = '';
         try {
           const tul = lugeja.decodeWithState(bmp);
           // 2.66: terve kaadri (iga 4.) puhul peab koodi keskpunkt olema kasti sees
-          if (w !== vw || h !== vh || punktidRaamis(tul, video, k)) t = tul.getText();
+          if (w !== vw || h !== vh || punktidRaamis(tul, video, k)) { t = tul.getText(); f = zxFormaat(ZX, tul); }
         } catch (e) { /* koodi pole selles kaadris */ }
-        if (t) { zxTulemus(t); if (!SK.tootab) return; }
+        if (t) { zxTulemus(t, f); if (!SK.tootab) return; }
       }
     } catch (e) { /* üksik kaader ebaõnnestus */ }
     SK.taimer = setTimeout(samm, 80);
@@ -2315,13 +2354,13 @@ function valiKood(tulemused) {
   // tulemused: [{rawValue, format}]
   const list = (tulemused || []).filter(x => x && x.rawValue);
   const riba = list.find(x => x.format !== 'qr_code' && !onLink(x.rawValue));
-  if (riba) return { v: riba.rawValue };
+  if (riba) return { v: riba.rawValue, f: riba.format };
   const koht = list.find(x => onAsukohaQR(x.rawValue));
   if (koht) return { v: koht.rawValue };
   const pood = list.find(x => epoodSlug(x.rawValue));
   if (pood) return { v: pood.rawValue, qr: true };
   if (list.some(x => onLink(x.rawValue))) return { muu: true };
-  return list.length ? { v: list[0].rawValue } : null;
+  return list.length ? { v: list[0].rawValue, f: list[0].format } : null;
 }
 // Otsekaameras: e-poe QR võetakse alles siis, kui ribakoodi pole 0,4 s jooksul leitud
 function epoodQrOota() {
@@ -2879,10 +2918,12 @@ function buumRead(nimekirjad, toode) {
   nimekirjad.forEach(n => (n.read || []).forEach(r => {
     const kood = String(r.kood);
     let x = m.get(kood);
-    if (!x) { const t = toode(kood); x = { kood: buumKood(kood), ean: buumKood(kood), nimi: (t && t.nimi) || r.nimi || '', kogus: 0 }; m.set(kood, x); }
+    if (!x) { const t = toode(kood); x = { kood: buumKood(kood), ean: buumKood(kood), nimi: (t && t.nimi) || r.nimi || '', kogus: 0, tundmatu: !t }; m.set(kood, x); }
     if (!x.nimi && r.nimi) x.nimi = r.nimi;
     x.kogus = Math.round((x.kogus + Number(r.kogus || 0)) * 1000) / 1000;
   }));
+  // 2.75 TUNDMATU: kood, mida Ladu andmetes pole -> Nimetus veergu hoiatus (Kood ja Ribakood jäävad samaks)
+  m.forEach(x => { if (x.tundmatu && !x.nimi) x.nimi = '⚠ TUNDMATU KOOD (pole Ladu andmetes)'; });
   return Array.from(m.values()).sort((a, b) => a.kood < b.kood ? -1 : a.kood > b.kood ? 1 : 0);
 }
 function buumFailinimi(osad) {
@@ -4244,7 +4285,7 @@ $('aJaga').addEventListener('click', async () => {
    Nimekiri on telefonis ja saadetakse serverisse iga muudatusega; „Kinnita lõplikuks“ lukustab selle, siis näeb seda arvuti.
    ============================================================ */
 let LO = loe(V.loend, { nimekirjad: [] });
-let loAvatud = null, loValitud = null, loEsita = '', loSaadab = false, loPidev = loe(V.loPidev, true);
+let loAvatud = null, loValitud = null, loTundmatu = '', loEsita = '', loSaadab = false, loPidev = loe(V.loPidev, true);
 const loSalvesta = () => kirjuta(V.loend, LO);
 const loAeg = iso => new Date(iso).toLocaleString('et-EE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 const loRound = x => Math.round(x * 1000) / 1000;
@@ -4339,8 +4380,13 @@ function loNimekiriHtml(n) {
   if (lahti) {
     h += `<div class="kaart"><div class="otsirida"><input id="lKood" type="search" placeholder="Kood, EAN või nimi" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" value="${loValitud ? esc(loValitud.kood) : ''}">
         <button class="skann-nupp" data-lo="skann" aria-label="Skänni">⌗</button></div><div id="lSoovitused"></div>`;
+    if (loTundmatu && !loValitud) {
+      h += `<div class="lo-tundmatu"><b>Koodi ${esc(loTundmatu)} andmetes pole</b>
+          <div>Tõenäoliselt loeti ribakood valesti. Skänni uuesti või kirjuta kood käsitsi.</div>
+          <div class="nupud"><button class="nupp pea" data-lo="skann">⌗ Skänni uuesti</button><button class="nupp" data-lo="tundmatu">Lisa tundmatu toode…</button></div></div>`;
+    }
     if (loValitud) {
-      h += `<div class="valitud-toode"><b>${esc(loValitud.kood)}</b> ${esc(loValitud.nimi) || '<span class="hall">(toodet andmetes pole)</span>'}
+      h += `<div class="valitud-toode${loValitud.tundmatu ? ' lo-tundmatu-valitud' : ''}"><b>${esc(loValitud.kood)}</b> ${esc(loValitud.nimi) || '<span style="color:var(--punane)">⚠ tundmatu kood (pole andmetes)</span>'}
           ${olemas ? `<div class="hall">Selles nimekirjas juba: <b>${fmtNr(olemas.kogus)}</b></div>` : ''}</div>
         <form id="lKogusVorm" action="#" novalidate style="margin:0"><input id="lKogus" type="text" inputmode="decimal" placeholder="Kogus, nt 12 või 2,5" autocomplete="off" enterkeyhint="done" style="margin-top:8px" value="${esc(loEsita)}"></form>
         <div class="nupud">${olemas ? '<button class="nupp pea" data-lo="liida">Liida juurde</button><button class="nupp" data-lo="asenda">Asenda</button>' : '<button class="nupp pea" data-lo="lisa">Lisa</button>'}
@@ -4350,7 +4396,7 @@ function loNimekiriHtml(n) {
   }
   const read = n.read.slice().sort((a, b) => b.aeg.localeCompare(a.aeg));
   h += `<div class="kaart"><b>Loetud</b> <span class="hall">(${read.length})</span><div>` + (read.length ? read.map(r => `<div class="lo-rida">
-      <div><b>${esc(r.kood)}</b><div class="hall">${esc(r.nimi)}</div><div class="ootel">${new Date(r.aeg).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' })}</div></div>
+      <div><b>${esc(r.kood)}</b><div class="hall">${loToode(r.kood) || r.nimi ? esc(r.nimi) : '<span style="color:var(--punane)">⚠ tundmatu kood (pole andmetes)</span>'}</div><div class="ootel">${new Date(r.aeg).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' })}</div></div>
       <div class="kogus">${fmtNr(r.kogus)}</div>
       ${lahti ? `<div class="tegevused"><button class="nupp vaike" data-loparanda="${r.id}">Paranda</button><button class="nupp vaike ohtlik" data-lokustuta="${r.id}">Kustuta</button></div>` : ''}
     </div>`).join('') : '<div class="tuhi">Skänni esimene toode</div>') + '</div></div>';
@@ -4408,10 +4454,17 @@ async function loEkspordi(id, jaga) {
   } catch (e) { naita('Excel: ' + (e.message || e), true); }
 }
 
+// 2.75 TUNDMATU: koodi, mida andmetes pole, ei valita enam ise. Näitame punast kasti; lisamiseks „Lisa tundmatu toode…“ (kysiTundmatu).
 function loVali(kood, skannitud) {
   const t = leiaToode(kood);
-  loValitud = t ? { kood: t.kood, nimi: t.nimi } : { kood: normKood(kood), nimi: '', tundmatu: true };
-  if (!t && skannitud) naita('Toodet ei leitud andmetes – lisan koodina ' + loValitud.kood, true);
+  if (!t) {
+    loValitud = null; loEsita = ''; loTundmatu = normKood(kood);
+    try { if (navigator.vibrate) navigator.vibrate([90, 60, 90]); } catch (e) {}
+    renderLoendus();
+    return;
+  }
+  loTundmatu = '';
+  loValitud = { kood: t.kood, nimi: t.nimi };
   loEsita = ''; renderLoendus();
   const k = $('lKogus'); if (k) { k.focus(); k.select(); }
 }
@@ -4430,6 +4483,17 @@ function loSoovitused() {
   if (t && !loPikemKood(q)) { loVali(t.kood); return; }
   const l = otsiTooteid(q, 8);
   el.innerHTML = (t ? [t].concat(l.filter(x => x !== t)).slice(0, 8) : l).map(x => `<button class="rida-tulemus" data-lovali="${esc(x.kood)}"><b>${esc(x.kood)}</b> ${esc(x.nimi)}</button>`).join('');
+}
+
+function loLisaTundmatu() {
+  const kood = loTundmatu; if (!kood) return;
+  const k = kysiTundmatu(kood);
+  if (!k) return;
+  loTundmatu = '';
+  if (k.toode) { loVali(k.toode.kood); naita('Leitud: ' + k.toode.kood); return; }
+  loValitud = { kood: k.kood, nimi: '', tundmatu: true };
+  loEsita = ''; renderLoendus();
+  const kk = $('lKogus'); if (kk) kk.focus();
 }
 
 function loSkann() {
@@ -4462,7 +4526,7 @@ $('v-loendus').addEventListener('click', e => {
   const d = b.dataset;
   const n = loAvatud && loNimekiri(loAvatud);
   if (d.lokohtchip !== undefined) { $('lUusKoht').value = d.lokohtchip; return; }
-  if (d.loava) { loAvatud = d.loava; loValitud = null; renderLoendus(); window.scrollTo(0, 0); return; }
+  if (d.loava) { loAvatud = d.loava; loValitud = null; loTundmatu = ''; renderLoendus(); window.scrollTo(0, 0); return; }
   if (d.lovali) { loVali(d.lovali); return; }
   if (d.loxlsx) { loEkspordi(d.loxlsx, false); return; }   // BUUMEKSPORT
   if (d.lojaga) { loEkspordi(d.lojaga, true); return; }
@@ -4474,13 +4538,14 @@ $('v-loendus').addEventListener('click', e => {
   }
   switch (d.lo) {
     case 'uus': { const x = loUus($('lUusNimi').value.trim().substring(0, 80), $('lUusKoht').value.trim().substring(0, 80)); loAvatud = x.id; loValitud = null; renderLoendus(); window.scrollTo(0, 0); if (!SK.foto) setTimeout(loSkann, 300); break; }
-    case 'tagasi': loAvatud = null; loValitud = null; renderLoendus(); break;
+    case 'tagasi': loAvatud = null; loValitud = null; loTundmatu = ''; renderLoendus(); break;
     case 'koik': if (loOnAdmin()) { loKoikVaade = true; renderLoendus(); window.scrollTo(0, 0); loLaeKoik(); } break;   // BUUMEKSPORT
     case 'koikUuenda': loLaeKoik(); break;
     case 'koikTagasi': loKoikVaade = false; renderLoendus(); break;
-    case 'skann': loSkann(); break;
+    case 'skann': loTundmatu = ''; renderLoendus(); loSkann(); break;
+    case 'tundmatu': loLisaTundmatu(); break;
     case 'lisa': case 'liida': case 'asenda': loLisa(d.lo); break;
-    case 'loobu': loValitud = null; loEsita = ''; renderLoendus(); break;
+    case 'loobu': loValitud = null; loTundmatu = ''; loEsita = ''; renderLoendus(); break;
     case 'nimeta': if (n && n.olek === 'lahti') {
       const nm = prompt('Nimekirja nimi:', n.nimi); if (nm === null) break;
       const kt = prompt('Kus loed? (keskladu, poe ladu, saal …)', n.koht); if (kt === null) break;
@@ -4497,7 +4562,7 @@ $('v-loendus').addEventListener('click', e => {
     } break;
   }
 });
-$('v-loendus').addEventListener('input', e => { if (e.target.id === 'lKood') { if (loValitud && e.target.value !== loValitud.kood) loValitud = null; loSoovitused(); } });
+$('v-loendus').addEventListener('input', e => { if (e.target.id === 'lKood') { if (loValitud && e.target.value !== loValitud.kood) loValitud = null; if (loTundmatu) { loTundmatu = ''; const b = document.querySelector('#lSisu .lo-tundmatu'); if (b) b.parentNode.removeChild(b); } loSoovitused(); } });
 $('v-loendus').addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.keyCode !== 13) return;
   if (e.target.id === 'lKood') { e.preventDefault(); const q = e.target.value; if (!q.trim()) return; const t = leiaToode(q); if (t) loVali(t.kood); else { const l = otsiTooteid(q, 1); if (l.length) loVali(l[0].kood); else loVali(q, true); } }

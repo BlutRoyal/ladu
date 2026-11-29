@@ -4504,6 +4504,12 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.75', kp: '29.11.2026', nimi: 'Valesti loetud ribakoodi kaitse',
+    lisati: ['Telefoni Loendus (pood) ei lisa enam koodi, mida andmetes pole. Tuleb punane kast „Koodi X andmetes pole – tõenäoliselt loeti ribakood valesti“ ja värin; toodet ei valita. Nupud: „⌗ Skänni uuesti“ ja „Lisa tundmatu toode…“.',
+             '„Lisa tundmatu toode…“ (ka Inventuuris „Lisa loendus“ tundmatu koodiga) teeb kaks kontrolli: 1) kirjuta pakendil olev number käsitsi – kui see leiab toote, valitakse see toode; 2) kinnitus „Lisan tundmatu koodina?“.',
+             'Tundmatu koodiga read on märgiga ⚠ tundmatu kood telefoni nimekirjas, arvuti Poe loenduse vaates, masterlistis ja prindis (päises „⚠ N tundmatut koodi – vaata enne Buumi üle“). Excel (Buum) failis on sellise rea Nimetus „⚠ TUNDMATU KOOD (pole Ladu andmetes)“, Kood ja Ribakood jäävad samaks.',
+             'Kaameraskänner võtab ribakoodi vastu alles siis, kui kaks järjestikust lugemist annavad sama tulemuse (lisaviide umbes 0,1–0,2 s). Code 39 vormingus kood võetakse vastu ainult siis, kui see on olemasoleva toote või asukoha kood. QR-koodid nagu enne.'],
+    kasutus: ['Kui punane kast tuleb, skänni uuesti; kui kood on õige ja toodet tõesti andmetes pole, vajuta „Lisa tundmatu toode…“ ja kirjuta number pakendilt. Enne Buumi importi vaata ⚠ read arvutis üle. 2.75 muudab index.html ja arvuti.html (+ sw.js). Apps Scripti pole vaja uuesti juurutada.'] },
   { v: '2.74', kp: '25.11.2026', nimi: 'Poe loenduse Excel Buumi: Ribakood = Kood, pika koodi eesnullid',
     lisati: ['Excel (Buum) failis on Ribakoodi veerus nüüd sama kood mis Koodi veerus, mitte tabeli põhiribakood. Põhjus: Buumis võis põhiribakood olla koti/kasti ühiku ribakood (nt KZN571660, KOT suhe 6) ja Buum korrutas koguse läbi (50 → 300 jne).',
              '15–17-kohalised numbrikoodid (nt 571002000070060) saavad nullid ette 18 kohani (000571002000070060), nagu Buumis. Muud koodid jäävad nagu on.'],
@@ -7120,10 +7126,12 @@ function buumRead(nimekirjad, toode) {
   nimekirjad.forEach(n => (n.read || []).forEach(r => {
     const kood = String(r.kood);
     let x = m.get(kood);
-    if (!x) { const t = toode(kood); x = { kood: buumKood(kood), ean: buumKood(kood), nimi: (t && t.nimi) || r.nimi || '', kogus: 0 }; m.set(kood, x); }
+    if (!x) { const t = toode(kood); x = { kood: buumKood(kood), ean: buumKood(kood), nimi: (t && t.nimi) || r.nimi || '', kogus: 0, tundmatu: !t }; m.set(kood, x); }
     if (!x.nimi && r.nimi) x.nimi = r.nimi;
     x.kogus = Math.round((x.kogus + Number(r.kogus || 0)) * 1000) / 1000;
   }));
+  // 2.75 TUNDMATU: kood, mida Ladu andmetes pole -> Nimetus veergu hoiatus (Kood ja Ribakood jäävad samaks)
+  m.forEach(x => { if (x.tundmatu && !x.nimi) x.nimi = '⚠ TUNDMATU KOOD (pole Ladu andmetes)'; });
   return Array.from(m.values()).sort((a, b) => a.kood < b.kood ? -1 : a.kood > b.kood ? 1 : 0);
 }
 function buumFailinimi(osad) {
@@ -8562,14 +8570,21 @@ function renderPoe() {
       <td style="white-space:nowrap"><button class="nupp" data-poevaata="${esc(n.id)}">Vaata</button> <button class="nupp" data-poexlsx="${esc(n.id)}" title="Buumi inventuuri import: Kood, Ribakood, Nimetus, Kogus">Excel (Buum)</button> <button class="nupp" data-poecsv="${esc(n.id)}">CSV</button> <button class="nupp" data-poeprindi="${esc(n.id)}">Prindi</button></td></tr>`).join('') + '</table>'
     : '<p class="hall">Selles vaates nimekirju pole. Kinnitatud nimekirjad tulevad siia, kui töötaja on need telefonis lõplikuks kinnitanud.</p>';
 }
+// 2.75 TUNDMATU: kood, mida andmetes pole (telefon lubab selle lisada alles pärast kahte kontrolli) -> punane märk
+function poeNimi(kood, nimi) {
+  const t = T.get(kood);
+  return t || nimi ? esc(nimi || t.nimi || '') : '<span style="color:#b3261e;font-weight:600">⚠ tundmatu kood (pole andmetes)</span>';
+}
+function poeTundmatuid(read) { return read.filter(r => !T.get(r.kood)).length; }
+function poeTundmatuHoiatus(read) { const k = poeTundmatuid(read); return k ? `<b style="color:#b3261e">⚠ ${k} tundmatut koodi – vaata enne Buumi üle</b>` : ''; }
 function poeRead(n) { return n.read.slice().sort((a, b) => CN.compare(a.kood, b.kood)); }
 function renderPoeNimekiri(n) {
   $('poeSisu').innerHTML = `<div class="rida" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
-      <button class="nupp" data-poetagasi="1">← Nimekirjad</button><b>${esc(n.nimi)}</b><span class="hall">${esc(n.koht)} · ${esc(n.lõi)} · ${n.olek === 'kinnitatud' ? '✓ kinnitas ' + esc(n.kinnitas) + ' ' + poeKuup(n.kinnitatud) : n.olek}</span>
+      <button class="nupp" data-poetagasi="1">← Nimekirjad</button><b>${esc(n.nimi)}</b><span class="hall">${esc(n.koht)} · ${esc(n.lõi)} · ${n.olek === 'kinnitatud' ? '✓ kinnitas ' + esc(n.kinnitas) + ' ' + poeKuup(n.kinnitatud) : n.olek}</span>${poeTundmatuHoiatus(n.read)}
       <button class="nupp" data-poexlsx="${esc(n.id)}" title="Buumi inventuuri import: Kood, Ribakood, Nimetus, Kogus">Excel (Buum)</button> <button class="nupp" data-poecsv="${esc(n.id)}">CSV</button><button class="nupp" data-poeprindi="${esc(n.id)}">Prindi</button>
       ${n.olek === 'kinnitatud' ? `<button class="nupp ainult-admin" data-poeava="${esc(n.id)}" title="Töötaja saab nimekirja uuesti muuta">Ava uuesti</button>` : ''}</div>
     <table class="tabel"><tr><th>Kood</th><th>Nimetus</th><th>Kogus</th><th>Aeg</th></tr>` +
-    poeRead(n).map(r => `<tr><td><b>${esc(r.kood)}</b></td><td>${esc(r.nimi)}</td><td><b>${poeArv(r.kogus)}</b></td><td>${poeKuup(r.aeg)}</td></tr>`).join('') + '</table>';
+    poeRead(n).map(r => `<tr><td><b>${esc(r.kood)}</b></td><td>${poeNimi(r.kood, r.nimi)}</td><td><b>${poeArv(r.kogus)}</b></td><td>${poeKuup(r.aeg)}</td></tr>`).join('') + '</table>';
 }
 // masterlist: toode -> kõigi (kinnitatud) nimekirjade summa + mis nimekirjades
 function poeMaster(l) {
@@ -8584,10 +8599,10 @@ function poeMaster(l) {
 function renderPoeMaster(l) {
   const m = poeMaster(l);
   $('poeSisu').innerHTML = `<div class="rida" style="gap:6px;margin:0 0 8px;flex-wrap:wrap;align-items:center">
-      <button class="nupp" data-poetagasi="1">← Nimekirjad</button><b>Masterlist</b><span class="hall">${l.length} nimekirja · ${m.length} toodet (vaate filter: ${esc($('poeFilter').selectedOptions[0].textContent)})</span>
+      <button class="nupp" data-poetagasi="1">← Nimekirjad</button><b>Masterlist</b><span class="hall">${l.length} nimekirja · ${m.length} toodet (vaate filter: ${esc($('poeFilter').selectedOptions[0].textContent)})</span>${poeTundmatuHoiatus(m)}
       <button class="nupp" data-poexlsx="*" title="Buumi inventuuri import: Kood, Ribakood, Nimetus, Kogus">Excel (Buum)</button><button class="nupp" data-poecsv="*">CSV</button><button class="nupp" data-poeprindi="*">Prindi</button></div>
     <table class="tabel"><tr><th>Kood</th><th>Nimetus</th><th>Kokku</th><th>Nimekirjades</th></tr>` +
-    m.map(x => `<tr><td><b>${esc(x.kood)}</b></td><td>${esc(x.nimi)}</td><td><b>${poeArv(x.kokku)}</b></td><td class="hall">${x.osad.map(o => esc(o.nimekiri + (o.koht ? ' (' + o.koht + ')' : '') + ': ' + poeArv(o.kogus))).join(' · ')}</td></tr>`).join('') + '</table>';
+    m.map(x => `<tr><td><b>${esc(x.kood)}</b></td><td>${poeNimi(x.kood, x.nimi)}</td><td><b>${poeArv(x.kokku)}</b></td><td class="hall">${x.osad.map(o => esc(o.nimekiri + (o.koht ? ' (' + o.koht + ')' : '') + ': ' + poeArv(o.kogus))).join(' · ')}</td></tr>`).join('') + '</table>';
 }
 function poeCsv(id) {
   const l = poeNahtavad().filter(n => n.olek !== 'kustutatud');
@@ -8615,11 +8630,11 @@ function poePrindi(id) {
   const n = id === '*' ? null : POE.find(x => x.id === id);
   if (n) {
     prindi([{ pealkiri: `Poe loendus: ${n.nimi}${n.koht ? ' (' + n.koht + ')' : ''}`, markus: `${n.lõi} · ${n.olek === 'kinnitatud' ? 'kinnitatud ' + poeKuup(n.kinnitatud) : 'POOLELI'} · ${n.read.length} toodet · kokku ${poeArv(poeKokku(n))}`,
-      html: `<table class="kog kompakt"><tr><th>Kood</th><th>Nimetus</th><th>Kogus</th><th style="width:22mm">Buumis</th></tr>${poeRead(n).map(r => `<tr><td><b>${esc(r.kood)}</b></td><td>${esc(r.nimi)}</td><td><b>${poeArv(r.kogus)}</b></td><td></td></tr>`).join('')}</table>` }], { pysti: true });
+      html: `<table class="kog kompakt"><tr><th>Kood</th><th>Nimetus</th><th>Kogus</th><th style="width:22mm">Buumis</th></tr>${poeRead(n).map(r => `<tr><td><b>${esc(r.kood)}</b></td><td>${poeNimi(r.kood, r.nimi)}</td><td><b>${poeArv(r.kogus)}</b></td><td></td></tr>`).join('')}</table>` }], { pysti: true });
   } else {
     const m = poeMaster(l);
     prindi([{ pealkiri: 'Poe loendus: masterlist', markus: `${l.length} nimekirja · ${m.length} toodet`,
-      html: `<table class="kog kompakt"><tr><th>Kood</th><th>Nimetus</th><th>Kokku</th><th>Nimekirjades</th></tr>${m.map(x => `<tr><td><b>${esc(x.kood)}</b></td><td>${esc(x.nimi)}</td><td><b>${poeArv(x.kokku)}</b></td><td>${x.osad.map(o => esc(o.nimekiri + ': ' + poeArv(o.kogus))).join(' · ')}</td></tr>`).join('')}</table>` }], { pysti: true });
+      html: `<table class="kog kompakt"><tr><th>Kood</th><th>Nimetus</th><th>Kokku</th><th>Nimekirjades</th></tr>${m.map(x => `<tr><td><b>${esc(x.kood)}</b></td><td>${poeNimi(x.kood, x.nimi)}</td><td><b>${poeArv(x.kokku)}</b></td><td>${x.osad.map(o => esc(o.nimekiri + ': ' + poeArv(o.kogus))).join(' · ')}</td></tr>`).join('')}</table>` }], { pysti: true });
   }
 }
 $('poeNupp').addEventListener('click', () => { if (SEADED) avaPoe(); });
