@@ -4318,12 +4318,13 @@ function renderPakkArvuti() {
       <td><select data-pakliik="${esc(x.id)}"><option value="">–</option>${Object.keys(PAK_LIIK_NIMI).map(l => `<option value="${l}"${x.liik === l ? ' selected' : ''}>${PAK_LIIK_NIMI[l]}</option>`).join('')}</select></td>
       <td class="hall">${esc(x.lisas)} ${pakAeg(x.lisatud)}${p >= 1 ? ` · <b${vana ? ' style="color:var(--punane)"' : ''}>${p} p</b>` : ''}</td>
       <td class="hall">${x.paigutatud ? esc(x.paigutas) + ' ' + pakAeg(x.paigutatud) : x.alustatud ? esc(x.alustas) + ' ' + pakAeg(x.alustatud) : ''}</td>
-      <td style="white-space:nowrap"><button class="nupp pea" data-pakpakitud="${esc(x.id)}" title="Buumis konvert tehtud, rida kaob">Pakitud</button>
+      <td style="white-space:nowrap">${x.seis === 'paigutatud' ? `<button class="nupp pea" data-pakpakitud="${esc(x.id)}" title="Buumis konvert tehtud, rida kaob">Konverteeritud</button>` : `<button class="nupp pea" data-pakvalmis="${esc(x.id)}" title="Pakkimine valmis, rida läheb Töölaual kasti Konvertimata">Pakitud</button>`}
         <button class="nupp" data-pakkogus="${esc(x.id)}" title="Muuda kogust">✎</button>
         <button class="nupp ohtlik" data-pakkustuta="${esc(x.id)}" title="Kustuta rida (viga)">✕</button></td></tr>`; };
   $('peidSisu').innerHTML = (PAKA_VIGA ? `<p class="hoiatus">${esc(PAKA_VIGA)}</p>` : '') + `<p class="vaike">${kokku}</p>` +
-    (akt.length ? `<div class="rida" style="margin-bottom:6px"><button class="nupp pea" data-pakmargi="valitud">Märgi valitud pakituks (${akt.filter(x => PAKA_VALI.has(x.id)).length})</button>
-      <button class="nupp" data-pakmargi="laos" title="Kõik read, mis on pakitud ja lattu paigutatud">Märgi kõik „pakitud, laos“ pakituks (${akt.filter(x => x.seis === 'paigutatud').length})</button>
+    (akt.length ? `<div class="rida" style="margin-bottom:6px"><button class="nupp pea" data-pakmargi="valitud">Valitud pakitud (konvertimata) (${akt.filter(x => PAKA_VALI.has(x.id) && x.seis !== 'paigutatud').length})</button>
+      <button class="nupp" data-pakmargi="konvvalitud">Valitud konverteeritud (${akt.filter(x => PAKA_VALI.has(x.id) && x.seis === 'paigutatud').length})</button>
+      <button class="nupp" data-pakmargi="laos" title="Kõik konvertimata read: Buumis konvert tehtud">Märgi kõik konvertimata konverteerituks (${akt.filter(x => x.seis === 'paigutatud').length})</button>
       <label class="hall vaike"><input type="checkbox" data-pakvalikoik> vali kõik</label></div>
       <table class="tabel"><tr><th></th><th>Seis</th><th>Kood</th><th>Nimetus</th><th>Kogus</th><th>Kust</th><th>Pakkimise viis</th><th>Läks pakkimisse</th><th>Pakkimisel / paigutatud</th><th></th></tr>${akt.map(rida).join('')}</table>`
       : '<p class="hall">Pakkimisel ega järjekorras pole midagi. Telefonis: toote või koha vaates „Läks pakkimisse“, vastuvõtul „Läheb pakkimisse“.</p>') +
@@ -4382,10 +4383,15 @@ async function valjaMargi(id, tuhista) {
 function pakKlikk(el) {
   const d = el.dataset;
   if (d.pakpakitud) { pakArvutist([{ op: 'seis', id: d.pakpakitud, seis: 'pakitud' }]); return true; }
+  if (d.pakootele) { const x = PAKA && PAKA.find(r => r.id === d.pakootele); if (x) pakArvutist([{ op: 'seis', id: x.id, seis: x.liik ? 'pakkimisel' : 'ootel' }]); return true; }
+  if (d.pakvalmis) { pakArvutist([{ op: 'seis', id: d.pakvalmis, seis: 'paigutatud' }]); return true; }
   if (d.pakmargi) {
-    const ids = d.pakmargi === 'laos' ? (PAKA || []).filter(x => x.seis === 'paigutatud').map(x => x.id) : [...PAKA_VALI].filter(id => (PAKA || []).some(x => x.id === id && x.seis !== 'pakitud'));
-    if (!ids.length) { teade('Ühtegi rida pole valitud', true); return true; }
-    if (!confirm(`Märgin ${ids.length} rida pakituks (Buumis tehtud)? Need kaovad nimekirjast.`)) return true;
+    const A = (PAKA || []).filter(x => x.seis !== 'pakitud'), V = x => PAKA_VALI.has(x.id);
+    const valmis = d.pakmargi === 'valitud';   // pakkimine valmis -> Konvertimata
+    const ids = (d.pakmargi === 'laos' ? A.filter(x => x.seis === 'paigutatud') : valmis ? A.filter(x => V(x) && x.seis !== 'paigutatud') : A.filter(x => V(x) && x.seis === 'paigutatud')).map(x => x.id);
+    if (!ids.length) { teade('Ühtegi sobivat rida pole valitud', true); return true; }
+    if (valmis) { pakArvutist(ids.map(id => ({ op: 'seis', id, seis: 'paigutatud' }))); return true; }
+    if (!confirm(`Märgin ${ids.length} rida konverteerituks (Buumis tehtud)? Need kaovad nimekirjast.`)) return true;
     pakArvutist(ids.map(id => ({ op: 'seis', id, seis: 'pakitud' }))); return true;
   }
   if (d.paktagasi) { const x = PAKA && PAKA.find(r => r.id === d.paktagasi); if (x) pakArvutist([{ op: 'seis', id: x.id, seis: x.paigutatud ? 'paigutatud' : x.liik ? 'pakkimisel' : 'ootel' }]); return true; }
@@ -4505,6 +4511,9 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.78', kp: '30.11.2026', nimi: 'Töölaua kast „Konvertimata (Buumis)“',
+    lisati: ['Kui pakkimine on valmis ja vajutad Töölaual „Pakitud“, liigub rida kasti „3. Konvertimata (Buumis)“. Seal on kõik pakitud tooted, mida tuleb veel Buumis konvertida.', 'Pärast Buumis konverteerimist vajuta reale „Konverteeritud“: rida kaob ja läheb alla „Konverteeritud viimastel päevadel“ (sealt saab „Võta tagasi“). Rea juures ↩ viib selle pakkimise valmis-märke tagasi.', 'Sama käib Kontroll → Pakkimisel vaates ja mitme rea korraga märkimisel (Valitud: N → Pakitud / Konverteeritud).'],
+    kasutus: ['Muutub ainult arvuti.html ja sw.js, Apps Scripti uuesti paigaldada pole vaja. Telefonis „Pakitud, võtan lattu“ paneb rea samuti kasti Konvertimata.'] },
   { v: '2.77', kp: '30.11.2026', nimi: 'Välja arvestatakse ainult poodi saatmata kaup',
     lisati: ['„Arvesta komplekteeritud kaup välja“ lahutab Maardust enam ainult kauba, mis pole veel poodi saadetud: valmis nimekiri peab olema asukohaga (nt Laadimisala) ja „Läks välja“ märkimata. Poodi korjenimekirjaks saadetud, aga veel komplekteerimata kaup (avatud, kogumisel, pooleli) läheb maha: võetud kogus, ja komplekteerimata ridadel nõutud kogus.',
              'Üle 7 päeva vanu nimekirju ei arvestata (vanad oktoobri nimekirjad ei lähe enam maha).',
@@ -8310,7 +8319,7 @@ function renderToolaud() {
   if (!tlAvatud()) return;
   $('tlAeg').textContent = KUB_AEG ? 'uuendatud ' + new Date(KUB_AEG).toLocaleTimeString('et-EE', { hour: '2-digit', minute: '2-digit' }) : '';
   const A = (PAKA || []).filter(x => x.seis !== 'pakitud'), V = PAKA ? PAKA.filter(x => x.seis === 'pakitud') : [];
-  const pakNupp = x => `<button class="nupp pea" data-pakpakitud="${esc(x.id)}" title="Buumis konvert tehtud, rida kaob">Pakitud</button> <button class="nupp" data-pakkogus="${esc(x.id)}" title="Muuda kogust">✎</button>`;
+  const pakNupp = x => `<button class="nupp pea" data-pakvalmis="${esc(x.id)}" title="Pakkimine valmis, rida läheb kasti Konvertimata">Pakitud</button> <button class="nupp" data-pakkogus="${esc(x.id)}" title="Muuda kogust">✎</button>`;
   const liikSelect = x => `<button class="nupp" data-pakkogus="${esc(x.id)}" title="Muuda kogust">✎</button> <select data-pakliik="${esc(x.id)}"><option value="">– alusta: vali viis –</option>${Object.keys(PAK_LIIK_NIMI).map(l => `<option value="${l}">${PAK_LIIK_NIMI[l]}</option>`).join('')}</select>`;
   const tab = (L, nupud, tuhi, sek, grupeeri) => {
     if (!L.length) return `<p class="hall vaike" style="margin:0">${tuhi}</p>`;
@@ -8326,19 +8335,21 @@ function renderToolaud() {
   const massi = `<div class="tl-kast" style="position:sticky;top:-20px;background:var(--paneel);z-index:5"><div class="rida" style="gap:8px"><b>Valitud: ${valitud}</b>
       <select id="tlViis"><option value="">– pakkimise viis –</option>${Object.keys(PAK_LIIK_NIMI).map(l => `<option value="${l}">${PAK_LIIK_NIMI[l]}</option>`).join('')}</select>
       <button class="nupp pea" data-tlalusta${valitud ? '' : ' disabled'} title="Valitud read lähevad pakkimisele">Alusta pakkimist</button>
-      <button class="nupp" data-tlpakitud${valitud ? '' : ' disabled'} title="Buumis konvert tehtud">Pakitud</button>
+      <button class="nupp" data-tlpakitud${valitud ? '' : ' disabled'} title="Pakkimine valmis, read lähevad kasti Konvertimata">Pakitud</button>
+      <button class="nupp" data-tlkonv${valitud ? '' : ' disabled'} title="Buumis konvert tehtud, read kaovad">Konverteeritud</button>
       <button class="nupp" data-tlootele${valitud ? '' : ' disabled'} title="Tagasi järjekorda">Tagasi ootele</button>
       <span class="hall vaike">Märgi read märkeruutudega või vali terve vahekanne grupi märkeruuduga.</span></div></div>`;
+  const konvNupp = x => `<button class="nupp pea" data-pakpakitud="${esc(x.id)}" title="Buumis konvert tehtud, rida kaob">Konverteeritud</button> <button class="nupp" data-pakkogus="${esc(x.id)}" title="Muuda kogust">✎</button> <button class="nupp" data-pakootele="${esc(x.id)}" title="Pakkimine polnud valmis">↩</button>`;
   const pakkimisel = A.filter(x => x.seis === 'pakkimisel'), ootel = A.filter(x => x.seis === 'ootel'), laos = A.filter(x => x.seis === 'paigutatud');
   const viisid = ['käsitsi', 'pakkeliin', 'vangla'].map(l => `${PAK_LIIK_NIMI[l]}: <b>${pakkimisel.filter(x => x.liik === l).length}</b>`).join(' · ');
   const pak = massi + `<div class="tl-kast"><h3><span>1. Pakkimisel <span class="tl-arv">${pakkimisel.length}</span> <span class="hall vaike" style="font-weight:400">${viisid}</span></span></h3>
       ${PAKA === null ? '<p class="hall">Laen…</p>' : tab(pakkimisel.sort((a, b) => String(a.liik).localeCompare(String(b.liik))), x => `<span class="hall vaike">${esc(PAK_LIIK_NIMI[x.liik] || '')}</span> ${pakNupp(x)}`, 'Praegu ei pakita midagi.', 'pakkimisel')}</div>
     <div class="tl-kast"><h3><span>2. Ootel, pakkimisalal <span class="tl-arv">${ootel.length}</span></span></h3>
       ${PAKA === null ? '' : tab(ootel, x => liikSelect(x), 'Pakkimisalal pole midagi ootel.', 'ootel', true)}</div>
-    <div class="tl-kast"><h3><span>3. Pakitud <span class="tl-arv">${laos.length}</span> <span class="hall vaike" style="font-weight:400">pakitud, laos: märgi pakituks, kui konvert on Buumis tehtud</span></span>
-      ${laos.length ? '<button class="nupp" data-pakmargi="laos">Märgi kõik pakituks</button>' : ''}</h3>
-      ${PAKA === null ? '' : tab(laos, pakNupp, 'Pakitud, laos ootel ridu pole.', 'paigutatud')}
-      ${V.length ? `<details style="margin-top:6px"><summary class="hall vaike">Pakitud viimastel päevadel (${V.length})</summary><table class="tabel">${V.map(x => `<tr class="hall"><td><b>${esc(x.kood)}</b></td><td>${esc(toode(x.kood).nimi)}</td><td class="arv">${x.kogus === '' || x.kogus == null ? '' : fmt(x.kogus)}</td><td>${esc(x.pakkis || '')} ${pakAeg(x.pakitud)}</td><td><button class="nupp" data-paktagasi="${esc(x.id)}">Võta tagasi</button></td></tr>`).join('')}</table></details>` : ''}</div>`;
+    <div class="tl-kast"><h3><span>3. Konvertimata (Buumis) <span class="tl-arv">${laos.length}</span> <span class="hall vaike" style="font-weight:400">pakitud, vaja Buumis konvertida; märgi „Konverteeritud“, kui Buumis tehtud</span></span>
+      ${laos.length ? '<button class="nupp" data-pakmargi="laos">Märgi kõik konverteerituks</button>' : ''}</h3>
+      ${PAKA === null ? '' : tab(laos, konvNupp, 'Konvertimata ridu pole.', 'paigutatud')}
+      ${V.length ? `<details style="margin-top:6px"><summary class="hall vaike">Konverteeritud viimastel päevadel (${V.length})</summary><table class="tabel">${V.map(x => `<tr class="hall"><td><b>${esc(x.kood)}</b></td><td>${esc(toode(x.kood).nimi)}</td><td class="arv">${x.kogus === '' || x.kogus == null ? '' : fmt(x.kogus)}</td><td>${esc(x.pakkis || '')} ${pakAeg(x.pakitud)}</td><td><button class="nupp" data-paktagasi="${esc(x.id)}">Võta tagasi</button></td></tr>`).join('')}</table></details>` : ''}</div>`;
   // komplekteerimine / vastuvõtt / väljaviimine
   const nimed = KOG.filter(n => !kogVK(n)), vkd = KOG.filter(n => kogVK(n));
   const kAkt = nimed.filter(n => ['kogumisel', 'pooleli', 'avatud'].includes(n.olek)), vAkt = vkd.filter(n => ['kogumisel', 'pooleli', 'avatud'].includes(n.olek));
@@ -8367,8 +8378,12 @@ function tlMassi(toiming) {
     const L = ids.filter(x => x.seis !== 'pakkimisel'); if (!L.length) { teade('Valitud read on juba pakkimisel', true); return; }
     pakArvutist(L.map(x => ({ op: 'seis', id: x.id, seis: 'pakkimisel', liik })));
   } else if (toiming === 'pakitud') {
-    if (!confirm(`Märgin ${ids.length} rida pakituks (Buumis tehtud)? Need kaovad nimekirjast.`)) return;
-    pakArvutist(ids.map(x => ({ op: 'seis', id: x.id, seis: 'pakitud' })));
+    const L = ids.filter(x => x.seis !== 'paigutatud'); if (!L.length) { teade('Valitud read on juba konvertimata kastis', true); return; }
+    pakArvutist(L.map(x => ({ op: 'seis', id: x.id, seis: 'paigutatud' })));
+  } else if (toiming === 'konv') {
+    const L = ids.filter(x => x.seis === 'paigutatud'); if (!L.length) { teade('Vali read kastist Konvertimata', true); return; }
+    if (!confirm(`Märgin ${L.length} rida konverteerituks (Buumis tehtud)? Need kaovad nimekirjast.`)) return;
+    pakArvutist(L.map(x => ({ op: 'seis', id: x.id, seis: 'pakitud' })));
   } else pakArvutist(ids.filter(x => x.seis !== 'ootel').map(x => ({ op: 'seis', id: x.id, seis: 'ootel' })));
 }
 async function avaToolaud() {
@@ -8386,7 +8401,7 @@ async function avaToolaud() {
 document.addEventListener('click', e => {
   const mk = e.target.closest('[data-muudakogus]');   // KOGUS-MUUTMINE
   if (mk) { muudaKogus(mk.dataset.muudakogus, mk.dataset.kohast); return; }
-  const el = e.target.closest('[data-pesainfo],[data-pesasulge],[data-vaade],[data-kood],[data-tyhi],[data-k],[data-tegevus],[data-varv],[data-kylg],[data-pystak],[data-rida],[data-rp],[data-v25],[data-vp],[data-i],[data-jrk],[data-peida],[data-taasta],[data-peidvaade],[data-buumita],[data-fluideemalda],[data-ajutava],[data-tooreemalda],[data-taittehtud],[data-taitkustuta],[data-tlalusta],[data-tlpakitud],[data-tlootele],[data-kogpakkoik],[data-krava],[data-pakkogus],[data-tlava],[data-pakpakitud],[data-pakmargi],[data-paktagasi],[data-pakkustuta],[data-pakvalikoik],[data-valjamargi],[data-vahekanne],[data-valjatuhi],[data-valjakoik],[data-kaslink],[data-kasarvuti],[data-kaskasuta],[data-kasvoti],[data-kaseemalda],[data-kastaasta],[data-vanad],[data-kasvabasta],[data-kaskustuta],[data-kasparool],[data-kasseanss],[data-kasvaljakoik],[data-kaslukk]');
+  const el = e.target.closest('[data-pesainfo],[data-pesasulge],[data-vaade],[data-kood],[data-tyhi],[data-k],[data-tegevus],[data-varv],[data-kylg],[data-pystak],[data-rida],[data-rp],[data-v25],[data-vp],[data-i],[data-jrk],[data-peida],[data-taasta],[data-peidvaade],[data-buumita],[data-fluideemalda],[data-ajutava],[data-tooreemalda],[data-taittehtud],[data-taitkustuta],[data-tlalusta],[data-tlpakitud],[data-tlootele],[data-kogpakkoik],[data-krava],[data-pakkogus],[data-tlava],[data-pakpakitud],[data-pakvalmis],[data-pakootele],[data-tlkonv],[data-pakmargi],[data-paktagasi],[data-pakkustuta],[data-pakvalikoik],[data-valjamargi],[data-vahekanne],[data-valjatuhi],[data-valjakoik],[data-kaslink],[data-kasarvuti],[data-kaskasuta],[data-kasvoti],[data-kaseemalda],[data-kastaasta],[data-vanad],[data-kasvabasta],[data-kaskustuta],[data-kasparool],[data-kasseanss],[data-kasvaljakoik],[data-kaslukk]');
   if (!el) { if (!e.target.closest('.otsing-kast')) $('otsTulemus').classList.remove('lahti'); return; }
   const d = el.dataset;
   if (d.vaade) { UI.vaade = d.vaade; VALITUD = null; salvestaUI(); renderKoik(); return; }
@@ -8399,7 +8414,7 @@ document.addEventListener('click', e => {
   if (d.ajutava) { ajutAva(d.ajutava); return; }   // VASTUVOTT
   if (d.tooreemalda) { eemaldaToor(d.tooreemalda); return; }   // TOORAINE
   if (d.taittehtud) { taitArvutist({ op: 'tehtud', id: d.taittehtud, olek: 'tehtud' }); return; }
-  if ('tlalusta' in d || 'tlpakitud' in d || 'tlootele' in d) { tlMassi('tlalusta' in d ? 'alusta' : 'tlpakitud' in d ? 'pakitud' : 'ootele'); return; }
+  if ('tlalusta' in d || 'tlpakitud' in d || 'tlkonv' in d || 'tlootele' in d) { tlMassi('tlalusta' in d ? 'alusta' : 'tlpakitud' in d ? 'pakitud' : 'tlkonv' in d ? 'konv' : 'ootele'); return; }
   if (d.kogpakkoik) { kogPakKoik(d.kogpakkoik); return; }
   if (d.krava) { const [a, b] = d.krava.split('|'); krAva(a, b); return; }
   if (d.pakkogus) { pakKogusMuuda(d.pakkogus); return; }
