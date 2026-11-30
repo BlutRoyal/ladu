@@ -4505,6 +4505,11 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.77', kp: '30.11.2026', nimi: 'Välja arvestatakse ainult poodi saatmata kaup',
+    lisati: ['„Arvesta komplekteeritud kaup välja“ lahutab Maardust enam ainult kauba, mis pole veel poodi saadetud: valmis nimekiri peab olema asukohaga (nt Laadimisala) ja „Läks välja“ märkimata. Poodi korjenimekirjaks saadetud, aga veel komplekteerimata kaup (avatud, kogumisel, pooleli) läheb maha: võetud kogus, ja komplekteerimata ridadel nõutud kogus.',
+             'Üle 7 päeva vanu nimekirju ei arvestata (vanad oktoobri nimekirjad ei lähe enam maha).',
+             'Raporti 📦 real on sulgudes, mitu nimekirja jäi arvestamata (läks välja / ilma asukohata / vanem kui 7 p).'],
+    kasutus: ['Uuenda index.html pole vaja, muutub ainult arvuti.html ja sw.js. Apps Scripti pole vaja uuesti juurutada. Kui nimekiri peaks arvesse minema, aga ei lähe, vaata, kas sellel on asukoht märgitud.'] },
   { v: '2.76', kp: '30.11.2026', nimi: 'Poe loendus välja, inventuuri lõpetamine arhiivi',
     lisati: ['Poe loendus (pood-roll, telefoni nupp „Loendus“ ja arvuti nupp „Poe loendus“) on välja lülitatud. Kood on alles: uue inventuuri jaoks muuda failides telefon/js/01-salvestus.js ja arvuti/js/36-poeloendus.js konstant POE_LOENDUS_SEES väärtuseks true ja ehita uuesti. Poe loenduse andmed Sheetsis jäävad puutumata.',
              'Arvuti Inventuuris on admini nupp „Lõpeta inventuur ja arhiveeri“: kopeerib Inventuuri lehe read ja seansid Sheetsis uutesse lehtedesse („Arhiiv Inventuur kuupäev“, „Arhiiv Seansid kuupäev“) ja tühjendab alles siis töölehed. Midagi ei kustutata. Maardu inventuur ise jääb tööle.'],
@@ -9073,25 +9078,38 @@ setInterval(() => { if (!VALJAS.length) laeAndmed(false); }, 5 * 60000);
 /* ---------- VALJAS (2.68): „Arvesta komplekteeritud kaup välja“ ----------
    Komplekteeritud (ja pooleli nimekirjade juba võetud) kaup, mida Buumi seis (Lao Andmed) veel Maardus näitab,
    arvestatakse raportis Maardust maha ja Kauplus 3 juurde. Nii ei soovitata seda uuesti poodi saata.
-   Arvesse lähevad nimekirjad: olek valmis / kogumisel / pooleli, mitte vastuvõtu vahekanne, mitte tooraine korjamine
-   (nimes „tooraine“ või asub pakkimisalas), vahekanne märkimata või märgitud pärast viimast Buumi ekspordi kleepimist.
+   Arvesse lähevad ainult need nimekirjad, mille kaup pole veel poodi saadetud (2.77):
+   - valmis: asukoht märgitud (laadimisala vms, kaup ootab saatmist) ja „Läks välja“ märkimata;
+   - avatud / kogumisel / pooleli (korjenimekiri on saadetud): võetud kogus, komplekteerimata ridadel nõutud kogus;
+   - mõlemal juhul vähem kui VALJAS_PAEVI (7) päeva vana (valmis: lõpetatud, muidu loodud), et vanad/unustatud nimekirjad ei jääks igaveseks maha;
+   - mitte vastuvõtu vahekanne, mitte tooraine korjamine (nimes „tooraine“ või asub pakkimisalas), vahekanne märkimata või märgitud pärast viimast Buumi ekspordi kleepimist.
    Andmeid ei muudeta: raporti arvutamise ajaks pannakse T asemele kohandatud koopia. */
+const VALJAS_PAEVI = 7;
+function kogValjasNyyd() { return Date.now(); }
 function kogValjas() {
   const buum = ANDMED && ANDMED.laoAndmedUuendatud ? new Date(ANDMED.laoAndmedUuendatud).getTime() : 0;
-  const M = new Map(), N = [];
+  const M = new Map(), N = [], vahele = { valja: 0, asukohata: 0, vana: 0 };
+  const piir = kogValjasNyyd() - VALJAS_PAEVI * 864e5;
   (KOG || []).forEach(n => {
-    if (!n || kogVK(n) || !['valmis', 'kogumisel', 'pooleli'].includes(n.olek)) return;
+    if (!n || kogVK(n) || !['valmis', 'kogumisel', 'pooleli', 'avatud'].includes(n.olek)) return;
     if (/tooraine/i.test(n.nimi || '') || /pakkimis/i.test(n.asub || '')) return;   // tooraine pakkimiseks jääb Maardusse
+    const aeg = new Date(n.olek === 'valmis' ? n.lopetatud || n.loodud : n.alustatud || n.loodud).getTime();
+    const lahti = n.olek !== 'valmis';   // poodi saadetud korjenimekiri: komplekteerimata read lähevad maha nõutud koguses (2.77)
+    const kogus = r => nr(r.votetud) > 0 ? nr(r.votetud) : lahti ? nr(r.vaja) : 0;
+    const ridu0 = (n.read || []).some(r => kogus(r) > 0);
+    if (n.olek === 'valmis' && n.valja) { if (ridu0) vahele.valja++; return; }          // poodi saadetud: Buumi seis kajastab seda
+    if (n.olek === 'valmis' && !n.asub) { if (ridu0) vahele.asukohata++; return; }      // asukoht märkimata: ei oota laadimisalas
+    if (aeg && aeg < piir) { if (ridu0) vahele.vana++; return; }                         // vanem kui 7 päeva
     if (n.vahekanne && !(buum && new Date(n.vahekanne).getTime() > buum)) return;   // Buumi seis juba teab
     let ridu = 0, kokku = 0;
     (n.read || []).forEach(r => {
-      const v = nr(r.votetud), k = normKood(r.kood);
+      const v = kogus(r), k = normKood(r.kood);
       if (!(v > 0) || !k) return;
       M.set(k, (M.get(k) || 0) + v); ridu++; kokku += v;
     });
     if (ridu) N.push({ id: n.id, nimi: n.nimi, olek: n.olek, asub: n.asub || '', valja: !!n.valja, ridu, kokku });
   });
-  return { M, N, ridu: N.reduce((s, x) => s + x.ridu, 0) };
+  return { M, N, vahele, ridu: N.reduce((s, x) => s + x.ridu, 0) };
 }
 // Lao Andmed koopia: Maardu − võetud, Kauplus 3 + võetud
 function kogValjasT(M) {
@@ -9118,11 +9136,13 @@ async function kogValjasLae(sees) {
 // lühike tekst raporti kokkuvõttesse + nimekirjad title-sse
 function kogValjasTekst(V) {
   if (!V) return '';
-  if (!V.N.length) return 'komplekteeritud kaupa välja arvestada pole';
-  return `komplekteeritud välja arvestatud: ${V.N.length} ${V.N.length === 1 ? 'nimekiri' : 'nimekirja'}, ${V.ridu} rida`;
+  const va = V.vahele ? V.vahele.valja + V.vahele.asukohata + V.vahele.vana : 0;
+  const lisa = va ? ` (${va} jäi arvestamata: ${[V.vahele.valja && V.vahele.valja + ' läks välja', V.vahele.asukohata && V.vahele.asukohata + ' ilma asukohata', V.vahele.vana && V.vahele.vana + ' vanem kui ' + VALJAS_PAEVI + ' p'].filter(Boolean).join(', ')})` : '';
+  if (!V.N.length) return 'komplekteeritud kaupa välja arvestada pole' + lisa;
+  return `komplekteeritud välja arvestatud: ${V.N.length} ${V.N.length === 1 ? 'nimekiri' : 'nimekirja'}, ${V.ridu} rida${lisa}`;
 }
 function kogValjasNimed(V) {
-  return V && V.N.length ? V.N.map(x => `${x.nimi} (${x.olek === 'valmis' ? (x.valja ? 'läks välja' : x.asub || 'valmis') : 'pooleli'}, ${x.ridu} rida)`).join('; ') : '';
+  return V && V.N.length ? V.N.map(x => `${x.nimi} (${x.olek === 'valmis' ? (x.valja ? 'läks välja' : x.asub || 'valmis') : x.olek === 'avatud' ? 'komplekteerimata' : 'pooleli'}, ${x.ridu} rida)`).join('; ') : '';
 }
 function kogValjasHtml(V) {
   if (!V) return '';
