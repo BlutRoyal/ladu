@@ -649,6 +649,7 @@ header .olek { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* R
       <button class="nupp" id="invUuenda">Uuenda</button>
       <button class="nupp" id="invCsv">CSV</button>
       <button class="nupp" id="invCsvKoht">CSV asukohtadega</button>
+      <button class="nupp ohtlik ainult-admin" id="invKustutaKoik" title="Kopeerib lugemised ja seansid Sheetsi arhiivilehtedesse ja tühjendab Inventuuri">Lõpeta inventuur ja arhiveeri</button>
       <button class="nupp" id="invPrindiYle" title="Prindi ⚑ märgitud tooted ülelugemiseks (A4)">🖨 Ülelugemise leht</button>
       <label class="vaike" style="display:inline-flex;gap:4px;align-items:center" title="Vaikimisi lugeja seni loetud kogust ei näe"><input type="checkbox" id="invPrindiKogus"> loetud kogus lehele</label>
     </div>
@@ -4504,6 +4505,10 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.76', kp: '30.11.2026', nimi: 'Poe loendus välja, inventuuri lõpetamine arhiivi',
+    lisati: ['Poe loendus (pood-roll, telefoni nupp „Loendus“ ja arvuti nupp „Poe loendus“) on välja lülitatud. Kood on alles: uue inventuuri jaoks muuda failides telefon/js/01-salvestus.js ja arvuti/js/36-poeloendus.js konstant POE_LOENDUS_SEES väärtuseks true ja ehita uuesti. Poe loenduse andmed Sheetsis jäävad puutumata.',
+             'Arvuti Inventuuris on admini nupp „Lõpeta inventuur ja arhiveeri“: kopeerib Inventuuri lehe read ja seansid Sheetsis uutesse lehtedesse („Arhiiv Inventuur kuupäev“, „Arhiiv Seansid kuupäev“) ja tühjendab alles siis töölehed. Midagi ei kustutata. Maardu inventuur ise jääb tööle.'],
+    kasutus: ['Arhiivilehed jäävad Sheetsi nähtavale. Selle versiooni juures tuleb Apps Script uuesti juurutada (uus tegevus inventuurTuhjenda). Ilma juurutuseta töötab peitmine, aga arhiveerimisnupp annab vea. Uuenda ka index.html, arvuti.html ja sw.js.'] },
   { v: '2.75', kp: '29.11.2026', nimi: 'Valesti loetud ribakoodi kaitse',
     lisati: ['Telefoni Loendus (pood) ei lisa enam koodi, mida andmetes pole. Tuleb punane kast „Koodi X andmetes pole – tõenäoliselt loeti ribakood valesti“ ja värin; toodet ei valita. Nupud: „⌗ Skänni uuesti“ ja „Lisa tundmatu toode…“.',
              '„Lisa tundmatu toode…“ (ka Inventuuris „Lisa loendus“ tundmatu koodiga) teeb kaks kontrolli: 1) kirjuta pakendil olev number käsitsi – kui see leiab toote, valitakse see toode; 2) kinnitus „Lisan tundmatu koodina?“.',
@@ -8637,7 +8642,10 @@ function poePrindi(id) {
       html: `<table class="kog kompakt"><tr><th>Kood</th><th>Nimetus</th><th>Kokku</th><th>Nimekirjades</th></tr>${m.map(x => `<tr><td><b>${esc(x.kood)}</b></td><td>${poeNimi(x.kood, x.nimi)}</td><td><b>${poeArv(x.kokku)}</b></td><td>${x.osad.map(o => esc(o.nimekiri + ': ' + poeArv(o.kogus))).join(' · ')}</td></tr>`).join('')}</table>` }], { pysti: true });
   }
 }
-$('poeNupp').addEventListener('click', () => { if (SEADED) avaPoe(); });
+// 2.76: poe loendus välja lülitatud; uue inventuuri jaoks muuda true-ks ja ehita uuesti
+const POE_LOENDUS_SEES = false;
+if (!POE_LOENDUS_SEES) $('poeNupp').style.display = 'none';
+$('poeNupp').addEventListener('click', () => { if (SEADED && POE_LOENDUS_SEES) avaPoe(); });
 $('poeSulge').addEventListener('click', () => $('poeAken').classList.remove('lahti'));
 $('poeUuenda').addEventListener('click', laePoe);
 $('poeFilter').addEventListener('change', renderPoe);
@@ -8687,6 +8695,11 @@ $('invAken').addEventListener('input', e => { if (e.target.id === 'invMKood') { 
 $('invAken').addEventListener('mousedown', e => { const d = e.target.closest('[data-invsoov]'); if (d) { e.preventDefault(); invSoovitaVali(Number(d.dataset.invsoov)); } });
 $('invCsv').addEventListener('click', () => invCsvArvuti(false));
 $('invCsvKoht').addEventListener('click', () => invCsvArvuti(true));
+$('invKustutaKoik').addEventListener('click', async () => {   // 2.76
+  if (vaataAinult() || onLadu()) return;
+  if (!confirm('Lõpetan inventuuri? Kõik lugemised ja seansid kopeeritakse Sheetsis arhiivilehtedesse („Arhiiv Inventuur …“) ja Inventuur tühjendatakse.')) return;
+  if (await invTegevus({ tegevus: 'inventuurTuhjenda' }, 'Inventuur lõpetatud, andmed on Sheetsis arhiivilehtedel')) { INV_VALITUD = null; INV_READ = []; laeInvSeansid(); }
+});
 $('invPrindiYle').addEventListener('click', invPrindiYle);   // 2.71
 $('invLoo').addEventListener('click', async () => {
   if (vaataAinult()) return;   // MADIS

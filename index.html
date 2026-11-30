@@ -464,6 +464,8 @@ h2 { font-size: 17px; margin: 18px 0 6px; }
 /* ============================================================
    SALVESTUS (telefoni vahemälu)
    ============================================================ */
+// 2.76: poe loendus (pood-roll, „Loendus“ nupp) on välja lülitatud. Uue inventuuri jaoks muuda true-ks ja ehita uuesti (arvuti: sama nimega konstant).
+const POE_LOENDUS_SEES = false;
 // Veebirakenduse aadress sisselogimiseks (siis ei pea seda telefonis sisestama).
 // Kui tühi, küsitakse aadressi sisselogimisel või võetakse viimati kasutatud aadress.
 const VAIKIMISI_URL = 'https://script.google.com/macros/s/AKfycbz1Dix5_TgtrDUXRHn3n4pFym-oG6XWlFgz-IDXGikdXYE4mykGQT8aZREsTFqZ_Cdi/exec';
@@ -572,7 +574,7 @@ function rakendaRoll() {
   const kog = document.querySelector('nav button[data-vaade="kogumine"]');
   if (kog) kog.style.display = voibMuuta() ? '' : 'none';
   const lon = $('navLoendus');   // POELOENDUS: pood-roll (ja admin)
-  const loLubatud = vaateRoll() === 'pood' || (SEADED && SEADED.roll === 'admin');
+  const loLubatud = POE_LOENDUS_SEES && (vaateRoll() === 'pood' || (SEADED && SEADED.roll === 'admin'));   // 2.76: poe loendus välja lülitatud
   if (lon) lon.style.display = loLubatud ? '' : 'none';
   if (!loLubatud && typeof aktiivne !== 'undefined' && aktiivne === 'loendus') mine('otsing');
   const vas = document.querySelector('nav button[data-vaade="vastuvott"]');   // VASTUVOTT
