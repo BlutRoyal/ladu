@@ -3333,7 +3333,8 @@ async function laeAndmed(teavita) {
     // MADIS: roll serverist (pood arvutisse ei pääse)
     if (j.minuRoll === 'pood') { kustutaKohalik('Arvutivaade on admin- ja ladu-rollile, sinu roll on pood'); throw new Error('Arvutivaade on admin- ja ladu-rollile'); }
     if (j.minuRoll) seaRoll(j.minuRoll);
-    const { ping, kasutajad, minuRoll, ...andmed } = j;
+    const { ping, kasutajad, minuRoll, laoseis, ...andmed } = j;
+    LAOSEIS = laoseis || null;   // LAOSEIS (2.79): kontori arvuti viimane Buumi laoseisu saatmine (ainult admin, server 2.79+)
     if (!j.muutmata) { ANDMED = andmed; salvestaAndmed(); }
     VIGA = '';
     if (ping) { PING_TEHTUD = true; HADAVOTI = !!ping.hadavoti; VARU_AEG = ping.varukoopia !== undefined ? ping.varukoopia : null; serveriKontroll(ping); }
@@ -3432,7 +3433,7 @@ function serveriKontroll(p) {
   SERVER_HOIATATUD = true;
   setTimeout(() => teade('⚠ Apps Script on vanem (' + (p.versioon || '?') + ') kui see leht vajab (' + VAJALIK_SERVER + '). Paigalda Veebirakendus.gs ja tee uus juurutus.', true), 1500);
 }
-let HADAVOTI = false, PING_TEHTUD = false, VARU_AEG = null;   // VARU_AEG: KONTROLL (null = server ei tea varukoopiast)
+let HADAVOTI = false, PING_TEHTUD = false, VARU_AEG = null, LAOSEIS = null;   // VARU_AEG: KONTROLL (null = server ei tea varukoopiast)
 function olek() {
   const osad = [];
   if (HADAVOTI) osad.push('<span class="viga" title="Kasutajad → oma rida → Kasuta selles arvutis">⚠ hädavõti</span>');
@@ -3443,7 +3444,24 @@ function olek() {
   const lh = laoHoiatus();   // RAPORTID: Lao Andmetes puudub tulp (esimesena, et kitsas päises näha)
   const lp = ANDMED && ANDMED.tooted && ANDMED.tooted.puudu;
   if (lh) osad.unshift(`<span class="viga" id="laoHoiatus" title="${esc(lh)}. Need väljad on tühjad (ei loeta valest tulbast). Paranda Buumi ekspordi päis Sheetsis ja vajuta Uuenda.">⚠ ${esc(lp && lp.length ? 'Lao Andmed: puudub ' + lp.join(', ') : lh)}</span>`);
+  const ls = laoseisTekst();   // LAOSEIS (2.79)
+  if (ls) osad.push(ls);
   $('olek').innerHTML = osad.join(' · ');
+}
+// LAOSEIS (2.79): „Laoseis Buumist HH:MM“ (Maardu + Kauplus 3 kontori arvutist). Üle 1 h vana = punane (arvuti kinni / magab / viga).
+const LAOSEIS_VANA_MIN = 60;
+function laoseisTekst(nyyd) {
+  if (!LAOSEIS || !LAOSEIS.sees) return '';
+  const t = LAOSEIS.aeg ? new Date(LAOSEIS.aeg) : null;
+  if (!t || isNaN(t)) return '<span class="viga" title="Kontori arvuti pole veel laoseisu saatnud. Vaata, kas Task Scheduleris töötab „Ladu laoseis“.">⚠ Laoseis Buumist: pole veel</span>';
+  const min = ((nyyd || Date.now()) - t.getTime()) / 60000;
+  const tana = new Date(nyyd || Date.now()).toDateString() === t.toDateString();
+  const kell = t.toLocaleString('et-EE', tana ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const m = LAOSEIS.muutus ? new Date(LAOSEIS.muutus) : null;
+  const pealk = 'Maardu ja Kauplus 3 kogus tuleb Buumist kontori arvuti kaudu iga 15 min. Viimane saatmine ' + t.toLocaleString('et-EE') +
+    (m && !isNaN(m) ? ', viimati muutus mõni kogus ' + m.toLocaleString('et-EE') : '') + '.';
+  if (min > LAOSEIS_VANA_MIN) return `<span class="viga" id="laoseisInfo" title="${esc(pealk)} Üle tunni vana: kontori arvuti võib olla kinni või magama läinud.">⚠ Laoseis Buumist ${esc(kell)}</span>`;
+  return `<span id="laoseisInfo" title="${esc(pealk)}">Laoseis Buumist ${esc(kell)}</span>`;
 }
 
 /* ============================================================
@@ -4511,6 +4529,11 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.79', kp: '02.12.2026', nimi: 'Maardu ja Kauplus 3 laoseis Buumist iga 15 minuti järel',
+    lisati: ['Kontori arvuti skript (buum-test\\laoseis.js) loeb Buumi veebireplikaatorist Maardu ja Kauplus 3 koguse ning saadab need Lao Andmetesse. Muutuvad ainult tulbad „Kauplus 3“ ja „Maardu“ nende toodete juures, mis Buumis on. Nimetusi, hindu, Üldkogust ja teisi tulpi ei puututa, uusi tooteid ei lisata (need tulevad edasi Buumi ekspordiga).',
+             'Admin vaate päises on „Laoseis Buumist HH:MM“ (viimane õnnestunud saatmine). Kui see on üle tunni vana, on rida punane: kontori arvuti on kinni, magab või tekkis viga (vaata buum-test\\laoseis-logi.txt).',
+             'Uus andmete versioon tekib ainult siis, kui mõni kogus muutus. Öösel ja nädalavahetusel telefonid seega midagi uuesti alla ei laadi. Raportite ja komplekteerimise „Buumi seis“ on viimase muutuse aeg.'],
+    kasutus: ['Apps Script tuleb uuesti juurutada (uus tegevus buumLaoseis) ja Script Properties alla lisada LAOSEIS_VOTI. Kontori arvutis käivitab Task Scheduler skripti iga 15 min (JUHEND-2.79.md). Esimesel korral tee proovijooks: node laoseis.js --proovi. Uuenda arvuti.html ja sw.js; index.html ei muutu.'] },
   { v: '2.78', kp: '30.11.2026', nimi: 'Töölaua kast „Konvertimata (Buumis)“',
     lisati: ['Kui pakkimine on valmis ja vajutad Töölaual „Pakitud“, liigub rida kasti „3. Konvertimata (Buumis)“. Seal on kõik pakitud tooted, mida tuleb veel Buumis konvertida.', 'Pärast Buumis konverteerimist vajuta reale „Konverteeritud“: rida kaob ja läheb alla „Konverteeritud viimastel päevadel“ (sealt saab „Võta tagasi“). Rea juures ↩ viib selle pakkimise valmis-märke tagasi.', 'Sama käib Kontroll → Pakkimisel vaates ja mitme rea korraga märkimisel (Valitud: N → Pakitud / Konverteeritud).'],
     kasutus: ['Muutub ainult arvuti.html ja sw.js, Apps Scripti uuesti paigaldada pole vaja. Telefonis „Pakitud, võtan lattu“ paneb rea samuti kasti Konvertimata.'] },
