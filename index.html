@@ -1342,6 +1342,7 @@ function tooteKaart(t) {
       ${voibMuuta() ? `<button class="nupp pea" data-paigutatoode="${esc(t.kood)}">Paiguta</button>` : ''}
       ${voibMuuta() ? `<button class="nupp vaike" data-lisafluid="${esc(t.kood)}">＋ Lisa ajutisse kohta</button>` : ''}
       ${voibMuuta() && s.some(x => !onAjutineKoht(x)) ? `<button class="nupp vaike" data-tyhikaart="${esc(t.kood)}">Koht tühi</button>` : ''}
+      ${voibMuuta() && s.length ? `<button class="nupp vaike ohtlik" data-eemaldakaart="${esc(t.kood)}">Eemalda kohast</button>` : ''}
       ${voibMuuta() && s.length ? `<button class="nupp vaike" data-pakkimisse="${esc(t.kood)}" style="border-color:#e0a75a;background:#ffe7c7;color:#5c3200">→ Läks pakkimisse</button>` : ''}
       ${voibMuuta() && pysi.length ? `<button class="nupp vaike" data-tooraine="${esc(t.kood)}">Pesas on tooraine</button>` : ''}
       ${otsingValitud ? '<button class="nupp vaike" data-sulge>Sulge</button>' : ''}
@@ -1396,7 +1397,7 @@ function renderKoht() {
   const read = s.map(x => {
     const t = IX.tooted.get(x.kood);
     const toor = onTooraineLiik(x.liik);
-    const saabEemaldada = voibMuuta() && (info.fluid || onAjutineLiik(x.liik) || toor);
+    const saabEemaldada = voibMuuta();   // 2.80: ka püsiseose saab telefonis eemaldada (kogemata seotud toode)
     return `<div class="rida-tulemus" style="cursor:default">
       <button class="nupp vaike" style="float:right;margin-left:8px" data-toode="${esc(x.kood)}">Ava</button>
       <span class="toode-kood" style="font-size:16px">${esc(x.kood)}</span>${x.pool && x.pool !== 'terve' ? `<span class="silt">${esc(x.pool)}</span>` : ''}${x.ootel ? '<span class="silt">saatmata</span>' : ''}${toor ? '<span class="silt tooraine">tooraine</span>' : ''}
@@ -1461,6 +1462,16 @@ function lisaSeos(kood, koht) {
   ehitaSeosed(); naita(kood + ' lisatud kohta ' + koht);
   renderAktiivne();
   return true;
+}
+
+// 2.80: toote kaardilt: vali, millisest kohast seos eemaldada
+function eemaldaKaardilt(kood) {
+  const p = IX.seosKood.get(kood) || [];
+  if (!p.length) return;
+  if (p.length === 1) { eemaldaSeos(kood, p[0].koht); return; }
+  const v = prompt('Mis kohast eemaldan?\n' + p.map((x, i) => `${i + 1}) ${x.koht}`).join('\n'), '1');
+  const x = v && p[Number(v) - 1];
+  if (x) eemaldaSeos(kood, x.koht);
 }
 
 function eemaldaSeos(kood, koht) {
@@ -4207,6 +4218,7 @@ document.addEventListener('click', e => {
   if ('kusloobu' in d) { kusLopp(null); return; }
   if ('kusskann' in d) { avaSkanner(async v => { const t = await tolgendaTaielik(v); if (t.koht) kusLopp(t.koht); else { naita('See pole asukoha kood', true); } }, 'Skänni koha QR, kust võtsid'); return; }
   if (d.pakkimisse) { pakkimisseSeosest(d.pakkimisse, d.kohast); return; }   // PAKKIMINE
+  if (d.eemaldakaart) { eemaldaKaardilt(d.eemaldakaart); return; }   // 2.80
   if (d.eemalda) { eemaldaSeos(d.eemalda, d.kohast); return; }
   if (d.tooraine) { tooraineKaardilt(d.tooraine); return; }                     // TOORAINE
   if ('toorava' in d) { kohtTooraine = kohtVaates; renderKoht(); const c = $('kToorKaart'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
