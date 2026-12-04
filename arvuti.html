@@ -537,6 +537,7 @@ header .olek { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* R
       <span><button class="nupp" id="ptUuenda" title="Lae masterlist uuesti">Uuenda masterlist</button> <button class="nupp" id="ptSulge">Sulge</button></span>
     </div>
     <div id="ptSisu"></div>
+    <div id="ptKontrollKast"></div>
   </div>
 </div>
 
@@ -4544,6 +4545,14 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.82', kp: '04.12.2026', nimi: 'Pakkimise töölaua sorteerimine sildi värvi järgi, masterlistis puuduvad tooted',
+    lisati: ['Pakkimise töölaua list ja tööleht on sorteeritud: sildi värv (koti kleebis, tükist pakki puhul paki kleebis), siis kaubagrupp, siis nimetus. Iga värvi ees on pealkirjarida „Sildi värv: …“; masterlistis puuduvad tooted on lõpus.',
+             'Otsing leiab ka tooted, mida masterlistis pole (Ladu toodete seast, märge „pole masterlistis“); neid saab lisada käsitsi, pakendiinfot neil pole.',
+             'Kui masterlistis on „Tk kotis/Tk pakis“ tühi (A2/A4 kruvid, tüüblid), võetakse tükkide arv nimetusest („200TK/PK“) või Ladu andmete Pakendi suurusest, nii et kalkulatsioon „= N kotti“ töötab ka neil.',
+             'Nupp „Masterlisti kontroll“: võrdleb masterlisti Ladu andmetega (Info 3 tooraine kood, tükke pakendis, koodid, mida Ladu andmetes pole); tabelit saab kopeerida.',
+             'Igal real oma kommentaari lahter: see tuleb tööleheta nimetuse alla ja läheb „Alusta pakkimist“ korral pakkimise nimekirja märkusesse.',
+             'Pikad numbrikoodid (vahekande 18-kohalised eesnullidega) leitakse masterlistist nii eesnullidega kui ilma.'],
+    kasutus: ['Muutub ainult arvuti.html ja sw.js, Apps Scripti uuesti paigaldada pole vaja.'] },
   { v: '2.81', kp: '04.12.2026', nimi: 'Pakkimise töölaud ja masterlist',
     lisati: ['Uus menüükirje Töö → „Pakkimise töölaud“: tooteid saab lisada ükshaaval (otsing koodi/nime järgi, Enter), massiga (Kleebi list: „kood kogus“ igal real; terve kaubagrupp; Buumi vahekande PDF koos kogustega). Igal real valid viisi (tükist kotti / tükist pakki / pakist kotti) ja kirjutad koguse; näed kohe „= 60 kotti“ või „= 3 pakki“, tooraine asukohta ning koti/paki suurust, päise ja kleepsu värvi ning torx otsikut masterlistist.',
              '„Prindi tööleht“ teeb kompaktse A4 lehe, igal real lahter „Pakiti päriselt“ käsitsi täitmiseks. „Alusta pakkimist“ paneb read Pakkimise nimekirja (Töölaud: ootel), edasi nagu varem.',
@@ -9228,6 +9237,7 @@ document.addEventListener('change', e => { if (e.target && (e.target.id === 'rap
    Hoiatus „komponendid ükshaaval“: viis = pakist kotti JA toode on kruvi (mitte tüübel, mitte A2/A4 kaubagrupp). */
 let PM = null, PM_LAEB = false, PM_VIGA = '';
 const PT_VIISID = { 'tukk-kott': 'tükist kotti', 'tukk-pakk': 'tükist pakki', 'pakk-kott': 'pakist kotti' };
+let PS = [];   // sorteeritud vaade
 let PT = [];   // töölaua read: { id, kood, kogus, viis }
 try { PT = JSON.parse(localStorage.getItem('ladu-pt') || '[]').filter(r => r && r.kood); } catch (e) { PT = []; }
 const ptSalvesta = () => { try { localStorage.setItem('ladu-pt', JSON.stringify(PT)); } catch (e) {} };
@@ -9259,16 +9269,68 @@ function pmLiik(grupp) {
   if (/kattekor|otsik|klamb/i.test(g)) return 'muu';
   return /kruvi/i.test(g) ? 'kruvi' : 'muu';
 }
-const pmLeia = kood => (PM && PM.idx.get(normKood(kood))) || null;
+const pmLeia = kood => {   // pikad numbrikoodid: Buumis 18 numbrit eesnullidega, masterlistis vahel ilma
+  if (!PM) return null; const k = normKood(kood);
+  return PM.idx.get(k) || (/^\d+$/.test(k) && (PM.idx.get(k.replace(/^0+/, '')) || (k.length < 18 && PM.idx.get(k.padStart(18, '0'))))) || null;
+};
+// sortimine: sildi värv (koti kleebis; pakist pakki: paki kleebis), siis kaubagrupp, siis nimetus; masterlistis puudub = lõpus
+function ptSilt(r) { const f = pmLeia(r.kood); if (!f) return ''; const m = f.m; return String((r.viis === 'tukk-pakk' ? m['Paki kleebis'] : m['Koti kleebis']) || '').trim().toLowerCase(); }
+function ptSorteeritud() {
+  const kv = (a, b) => String(a).localeCompare(String(b), 'et', { numeric: true });
+  const v = r => { const f = pmLeia(r.kood), m = f && f.m; return { silt: ptSilt(r), grupp: m ? m['Kaubagrupp'] : '', nimi: m ? m['Tooraine nimetus'] || m['KOTT nimetus'] : toode(r.kood).nimi, puudub: !m }; };
+  return PT.map(r => ({ r, v: v(r) })).sort((a, b) => (a.v.puudub - b.v.puudub) || kv(a.v.silt, b.v.silt) || kv(a.v.grupp, b.v.grupp) || kv(a.v.nimi, b.v.nimi) || kv(a.r.kood, b.r.kood)).map(x => x.r);
+}
+const ptSiltPais = (r, eel) => { const f = pmLeia(r.kood); const t = f ? (ptSilt(r) || 'sildi värv puudub') : 'masterlistis puudub'; return !eel || ptSiltTekst(eel) !== t ? t : null; };
+const ptSiltTekst = r => { const f = pmLeia(r.kood); return f ? (ptSilt(r) || 'sildi värv puudub') : 'masterlistis puudub'; };
+// tükke kotis/pakis: veerg „Tk kotis“/„Tk pakis“; kui tühi: nimetusest („200TK/PK“, „25TK“), siis Ladu andmetest (Pakendi suurus)
+const pmNimiTk = n => { const x = /(\d+)\s*TK/i.exec(String(n || '')); return x ? +x[1] : 0; };
+const pmLaduPak = k => { const t = k && T.get(normKood(k)); return t && t.pak > 0 ? t.pak : 0; };
+function pmTkAllikas(m, mis) {   // { v, kust: 'masterlist' | 'nimetus' | 'Ladu' | '' }
+  const veerg = nr(m[mis === 'kott' ? 'Tk kotis' : 'Tk pakis']); if (veerg > 0) return { v: veerg, kust: 'masterlist' };
+  if (mis === 'kott') { const a = pmNimiTk(m['KOTT nimetus']); if (a) return { v: a, kust: 'nimetus' }; const b = pmLaduPak(m['KOTT kood']); return b ? { v: b, kust: 'Ladu' } : { v: 0, kust: '' }; }
+  const tooraine = m['Tooraine kood (TÜKK)'] || m['Info 3 (tooraine)'], pakist = /KP$/i.test(String(tooraine || ''));
+  const a = pmNimiTk(m['PAKK nimetus']) || (pakist ? pmNimiTk(m['Tooraine nimetus']) : 0); if (a) return { v: a, kust: 'nimetus' };
+  const b = pmLaduPak(m['PAKK kood']) || (pakist ? pmLaduPak(tooraine) : 0); return b ? { v: b, kust: 'Ladu' } : { v: 0, kust: '' };
+}
+const pmTk = (m, mis) => pmTkAllikas(m, mis).v;
+// masterlisti kontroll Ladu andmetega: Info 3 (tooraine), tükke pakendis, puuduvad koodid
+function ptErinevused() {
+  const L = [], lisa = (m, mis, tekst) => L.push({ grupp: m['Kaubagrupp'], kood: m['KOTT kood'] || m['PAKK kood'] || m['Tooraine kood (TÜKK)'], nimi: m['Tooraine nimetus'] || m['KOTT nimetus'], mis, tekst });
+  (PM ? PM.rows : []).forEach(m => {
+    const tr = normKood(m['Tooraine kood (TÜKK)'] || m['Info 3 (tooraine)']), kott = normKood(m['KOTT kood']), pakk = normKood(m['PAKK kood']);
+    if (tr && !T.has(tr)) lisa(m, 'Tooraine', `tooraine ${tr} puudub Ladu andmetes`);
+    if (kott) {
+      const t = T.get(kott);
+      if (!t) lisa(m, 'KOTT', `KOTT ${kott} puudub Ladu andmetes`);
+      else {
+        if (t.info3 && tr && normKood(t.info3) !== tr) lisa(m, 'Info 3', `KOTT ${kott}: Ladu Info 3 = ${t.info3}, masterlistis tooraine ${tr}`);
+        const a = nr(m['Tk kotis']);
+        if (a > 0 && t.pak > 0 && a !== t.pak) lisa(m, 'Tk kotis', `KOTT ${kott}: masterlistis ${a}, Ladu ${t.pak}`);
+        else if (!(a > 0) && t.pak > 0) lisa(m, 'Tk kotis', `KOTT ${kott}: masterlistis tühi, Ladu ${t.pak}`);
+      }
+    }
+    if (pakk) {
+      const t = T.get(pakk);
+      if (!t) lisa(m, 'PAKK', `PAKK ${pakk} puudub Ladu andmetes`);
+      else {
+        if (t.info3 && tr && normKood(t.info3) !== tr) lisa(m, 'Info 3', `PAKK ${pakk}: Ladu Info 3 = ${t.info3}, masterlistis tooraine ${tr}`);
+        const a = nr(m['Tk pakis']);
+        if (a > 0 && t.pak > 0 && a !== t.pak) lisa(m, 'Tk pakis', `PAKK ${pakk}: masterlistis ${a}, Ladu ${t.pak}`);
+        else if (!(a > 0) && t.pak > 0) lisa(m, 'Tk pakis', `PAKK ${pakk}: masterlistis tühi, Ladu ${t.pak}`);
+      }
+    }
+  });
+  return L;
+}
 // kogus (tooraine ühikutes) -> tükke, kotte, pakke
 function ptArvuta(r, m) {
   m = m || (pmLeia(r.kood) || {}).m; if (!m) return null;
-  const tk = nr(m['Tk kotis']), pk = nr(m['Tk pakis']), kg = nr(r.kogus);
+  const tk = pmTk(m, 'kott'), pk = pmTk(m, 'pakk'), kg = nr(r.kogus);
   let tuki = r.viis === 'pakk-kott' ? kg * pk : kg;
   const kotte = tk > 0 && r.viis !== 'tukk-pakk' ? tuki / tk : null, pakke = r.viis === 'tukk-pakk' ? (pk > 0 ? tuki / pk : null) : r.viis === 'pakk-kott' ? kg : null;
   return { tuki, kotte, pakke, tk, pk };
 }
-const ptTekst = (a, viis) => !a ? '' : viis === 'tukk-pakk' ? (a.pakke == null ? 'pakis tk puudub' : '= ' + fmt(a.pakke) + ' pakki') : (a.kotte == null ? 'kotis tk puudub' : '= ' + fmt(a.kotte) + ' kotti');
+const ptTekst = (a, viis) => !a ? '' : viis === 'tukk-pakk' ? (a.pakke == null ? 'pakis tk puudub' : '= ' + fmt(a.pakke) + ' pakki') : viis === 'pakk-kott' && !(a.pk > 0) ? 'paki tk puudub' : (a.kotte == null ? 'kotis tk puudub' : '= ' + fmt(a.kotte) + ' kotti');
 const ptMurd = (a, viis) => a && ((viis === 'tukk-pakk' ? a.pakke : a.kotte) % 1 > 1e-6);
 const pmKoodiSilt = m => `${m['KOTT kood'] ? 'KOTT ' + esc(m['KOTT kood']) : ''}${m['PAKK kood'] ? ' · PAKK ' + esc(m['PAKK kood']) : ''}`;
 // asukoht: tooraine (pakist kotti -> PAKK) kohad Paigutuses; kui pole, toote enda koht
@@ -9294,7 +9356,7 @@ const ptAvatud = () => $('ptAken').classList.contains('lahti');
 function ptLisa(kood, kogus, viis) {
   kood = normKood(kood); if (!kood) return null;
   const f = pmLeia(kood);
-  const r = { id: ptId(), kood, kogus: kogus > 0 ? kogus : '', viis: viis || (f && f.m && !nr(f.m['Tk kotis']) && nr(f.m['Tk pakis']) ? 'tukk-pakk' : 'tukk-kott') };
+  const r = { id: ptId(), kom: '', kood, kogus: kogus > 0 ? kogus : '', viis: viis || (f && f.m && !pmTk(f.m, 'kott') && pmTk(f.m, 'pakk') ? 'tukk-pakk' : 'tukk-kott') };
   PT.push(r); return r;
 }
 function ptOtsi(q) {
@@ -9303,6 +9365,14 @@ function ptOtsi(q) {
   for (const m of PM.rows) {
     const h = [m['Tooraine kood (TÜKK)'], m['Info 3 (tooraine)'], m['KOTT kood'], m['PAKK kood'], m['Tooraine nimetus'], m['KOTT nimetus'], m['Kaubagrupp']].join(' ').toLowerCase();
     if (sõnad.every(s => h.includes(s))) { out.push(m); if (out.length >= 14) break; }
+  }
+  if (out.length < 14) {   // toode, mida masterlistis pole: Ladu tooted (kood, nimi, ribakood); lisatakse käsitsi, pakendiinfot pole
+    for (const t of T.values()) {
+      if (out.length >= 14) break;
+      if (PM.idx.has(normKood(t.kood))) continue;
+      const h = [t.kood, t.nimi, t.ean].join(' ').toLowerCase();
+      if (sõnad.every(s => h.includes(s))) out.push({ _ladu: t });
+    }
   }
   return out;
 }
@@ -9319,10 +9389,11 @@ function renderPT() {
       <button class="nupp" id="ptPdfNupp" title="Buumi vahekande PDF: read lisatakse koos kogustega">📄 Vahekande PDF</button><input type="file" id="ptPdf" accept="application/pdf" style="display:none">
     </div>
     <div id="ptKleebiKast" style="display:none;margin:6px 0"><textarea id="ptKleebiTekst" rows="5" style="width:100%" placeholder="Üks toode reale: kood ja kogus tühikuga, nt&#10;220722 600&#10;THE05040 1000"></textarea><button class="nupp pea" id="ptKleebiOk">Lisa read</button></div>
-    ${PT.length ? `<table class="tabel" style="margin-top:8px"><tr><th>#</th><th>Kood / nimetus</th><th>Viis</th><th>Kogus (${'tooraine tk või pakk'})</th><th>Saab</th><th>Pakend</th><th></th></tr>${PT.map((r, i) => {
+    ${PT.length ? `<table class="tabel" style="margin-top:8px"><tr><th>#</th><th>Kood / nimetus</th><th>Viis</th><th>Kogus (${'tooraine tk või pakk'})</th><th>Saab</th><th>Pakend</th><th></th></tr>${(PS = ptSorteeritud()).map((r, i) => {
       const f = pmLeia(r.kood), m = f && f.m, a = ptArvuta(r, m), k = ptKohad(r, m), nimi = m ? m['KOTT nimetus'] || m['Tooraine nimetus'] : toode(r.kood).nimi;
       const koguPuudu = !(nr(r.kogus) > 0);
-      return `<tr><td>${i + 1}</td><td><b>${esc(r.kood)}</b> <span class="hall vaike">${esc(nimi)}</span>${m ? '' : '<div class="vaike" style="color:var(--punane)">⚠ masterlistis puudub (võib olla välja minemas)</div>'}<div class="vaike hall">${k.tekst ? '📍 ' + esc(k.tekst) : '<span style="color:#b26a00">asukoht puudub</span>'}</div></td>
+      const pais = ptSiltPais(r, PS[i - 1]);
+      return (pais ? `<tr><td colspan="7" style="background:var(--joon2);font-weight:600">Sildi värv: ${esc(pais)}</td></tr>` : '') + `<tr><td>${i + 1}</td><td><b>${esc(r.kood)}</b> <span class="hall vaike">${esc(nimi)}</span>${m ? '' : '<div class="vaike" style="color:var(--punane)">⚠ masterlistis puudub (võib olla välja minemas)</div>'}<div><input type="text" data-ptkom="${r.id}" value="${esc(r.kom || '')}" placeholder="Kommentaar…" maxlength="80" style="width:100%;font-size:12px"></div><div class="vaike hall">${k.tekst ? '📍 ' + esc(k.tekst) : '<span style="color:#b26a00">asukoht puudub</span>'}</div></td>
         <td><select data-ptviis="${r.id}">${Object.keys(PT_VIISID).map(v => `<option value="${v}"${r.viis === v ? ' selected' : ''}>${PT_VIISID[v]}</option>`).join('')}</select></td>
         <td><input type="text" data-ptkogus="${r.id}" value="${esc(String(r.kogus).replace('.', ','))}" style="width:80px${koguPuudu ? ';border-color:var(--punane)' : ''}"> <span class="hall vaike">${r.viis === 'pakk-kott' ? 'pakki' : 'tk'}</span></td>
         <td${ptMurd(a, r.viis) ? ' style="color:var(--punane)" title="Ei jagu täisarvuga"' : ''}>${esc(ptTekst(a, r.viis))}${a && r.viis === 'pakk-kott' ? `<div class="vaike hall">${fmt(a.tuki)} tk</div>` : ''}</td>
@@ -9332,15 +9403,16 @@ function renderPT() {
       <button class="nupp pea" id="ptPrindi"${PT.length ? '' : ' disabled'}>Prindi tööleht</button>
       <button class="nupp" id="ptSaada"${PT.length ? '' : ' disabled'} title="Read lähevad Pakkimise nimekirja (Töölaud: ootel)">Alusta pakkimist (pane Töölauale)</button>
       <button class="nupp" id="ptTuhjenda"${PT.length ? '' : ' disabled'}>Tühjenda</button>
+      <button class="nupp" id="ptKontroll" title="Võrdle masterlisti Ladu andmetega: Info 3, tükke pakendis, puuduvad koodid">Masterlisti kontroll</button>
       <span class="hall vaike">${PT.length} rida${vaikeToode ? ` · ${vaikeToode} pole masterlistis` : ''}</span></div>`;
 }
 function ptValiguTulemus() {
   const L = ptOtsi($('ptOtsi').value), K = $('ptTulemus');
   K.classList.toggle('lahti', !!L.length);
-  K.innerHTML = L.map((m, i) => `<div class="otsing-rida" data-ptvali="${i}" style="padding:5px 8px;cursor:pointer"><b>${esc(m['Tooraine kood (TÜKK)'] || m['Info 3 (tooraine)'])}</b> ${esc(m['Tooraine nimetus'] || m['KOTT nimetus'])} <span class="hall vaike">${esc(m['Kaubagrupp'])}</span></div>`).join('');
+  K.innerHTML = L.map((m, i) => m._ladu ? `<div class="otsing-rida" data-ptvali="${i}" style="padding:5px 8px;cursor:pointer"><b>${esc(m._ladu.kood)}</b> ${esc(m._ladu.nimi)} <span style="color:#b26a00" class="vaike">pole masterlistis</span></div>` : `<div class="otsing-rida" data-ptvali="${i}" style="padding:5px 8px;cursor:pointer"><b>${esc(m['Tooraine kood (TÜKK)'] || m['Info 3 (tooraine)'])}</b> ${esc(m['Tooraine nimetus'] || m['KOTT nimetus'])} <span class="hall vaike">${esc(m['Kaubagrupp'])}</span></div>`).join('');
   K._L = L;
 }
-function ptLisaMasterRida(m) { const k = m['Tooraine kood (TÜKK)'] || m['Info 3 (tooraine)'] || m['PAKK kood'] || m['KOTT kood']; ptLisa(k, 0); ptSalvesta(); renderPT(); const l = $('ptSisu').querySelector(`[data-ptkogus="${PT[PT.length - 1].id}"]`); if (l) l.focus(); }
+function ptLisaMasterRida(m) { const k = m._ladu ? m._ladu.kood : m['Tooraine kood (TÜKK)'] || m['Info 3 (tooraine)'] || m['PAKK kood'] || m['KOTT kood']; ptLisa(k, 0); ptSalvesta(); renderPT(); const l = $('ptSisu').querySelector(`[data-ptkogus="${PT[PT.length - 1].id}"]`); if (l) l.focus(); }
 async function ptPdfLae(fail) {
   try {
     teade('Loen PDF-i…');
@@ -9360,10 +9432,10 @@ function ptKontroll() {   // enne printimist/saatmist: kogused olemas
 }
 function ptPrindi() {
   if (!ptKontroll()) return;
-  const html = `<table class="kog kompakt"><tr><th>#</th><th>✓</th><th>Kood</th><th>Nimetus</th><th>Tooraine ja asukoht</th><th>Pakkida</th><th>Pakend</th><th>Pakiti päriselt</th></tr>` + PT.map((r, i) => {
-    const f = pmLeia(r.kood), m = f && f.m, a = ptArvuta(r, m), k = ptKohad(r, m);
+  const html = `<table class="kog kompakt"><tr><th>#</th><th>✓</th><th>Kood</th><th>Nimetus</th><th>Tooraine ja asukoht</th><th>Pakkida</th><th>Pakend</th><th>Pakiti päriselt</th></tr>` + ptSorteeritud().map((r, i, L) => {
+    const f = pmLeia(r.kood), m = f && f.m, a = ptArvuta(r, m), k = ptKohad(r, m), pais = ptSiltPais(r, L[i - 1]);
     const pak = m ? (r.viis === 'tukk-pakk' ? `PAKK ${esc(m['PAKK kood'] || '')}<br>${esc(m['Paki suurus'] || '?')} · ${esc(m['Paki värv'] || '')} · silt ${esc(m['Paki kleebis'] || '')}` : `KOTT ${esc(m['KOTT kood'] || '')}<br>${esc(m['Koti suurus'])} · päis ${esc(m['Koti päis'])} · silt ${esc(m['Koti kleebis'])}`) + (m['Torx otsik'] ? `<br>otsik ${esc(m['Torx otsik'])}` : '') : '<span class="vaike">masterlistis puudub</span>';
-    return `<tr><td>${i + 1}</td><td style="width:5mm">☐</td><td><b>${esc(r.kood)}</b></td><td>${esc(m ? m['Tooraine nimetus'] || m['KOTT nimetus'] : toode(r.kood).nimi)}<br><span class="vaike">${PT_VIISID[r.viis]}</span></td>
+    return (pais ? `<tr><td colspan="8" style="background:#ddd"><b>Sildi värv: ${esc(pais)}</b></td></tr>` : '') + `<tr><td>${i + 1}</td><td style="width:5mm">☐</td><td><b>${esc(r.kood)}</b></td><td>${esc(m ? m['Tooraine nimetus'] || m['KOTT nimetus'] : toode(r.kood).nimi)}<br><span class="vaike">${PT_VIISID[r.viis]}</span>${r.kom ? `<br><b>✎ ${esc(r.kom)}</b>` : ''}</td>
       <td>${esc(k.tooraine)}<br><span class="vaike">${esc(k.tekst || 'asukoht puudub')}</span></td>
       <td style="background:#fff2cc"><b>${fmt(nr(r.kogus))} ${r.viis === 'pakk-kott' ? 'pk' : 'tk'}</b><br><span class="vaike">${esc(ptTekst(a, r.viis))}</span></td><td>${pak}</td><td style="width:24mm"></td></tr>` +
       (ptKruviHoiatus(r.viis, m) ? `<tr><td></td><td></td><td colspan="6" class="vaike"><b>⚠ Buum:</b> ${esc(PT_HOIATUS)}</td></tr>` : '');
@@ -9374,13 +9446,20 @@ async function ptSaada() {
   if (!ptKontroll() || !PT.length) return;
   if (!confirm(`Panen ${PT.length} rida Pakkimise nimekirja (Töölaud: ootel)?`)) return;
   const p = n => String(n).padStart(2, '0'), d = new Date();
-  const muud = PT.map(r => ({ op: 'uus', id: ptId() + Date.now().toString(36).slice(-4), kood: r.kood, kogus: nr(r.kogus), koht: '', allikas: 'arvuti', seis: 'ootel', liik: '', aeg: d.toISOString(), markus: `Pakkimise töölaud ${p(d.getDate())}.${p(d.getMonth() + 1)} · ${PT_VIISID[r.viis]}` }));
+  const muud = PT.map(r => ({ op: 'uus', id: ptId() + Date.now().toString(36).slice(-4), kood: r.kood, kogus: nr(r.kogus), koht: '', allikas: 'arvuti', seis: 'ootel', liik: '', aeg: d.toISOString(), markus: `Pakkimise töölaud ${p(d.getDate())}.${p(d.getMonth() + 1)} · ${PT_VIISID[r.viis]}${r.kom && r.kom.trim() ? ' · ' + r.kom.trim() : ''}`.substring(0, 200) }));
   try {
     const j = await api({ tegevus: 'pakkimine', muudatused: muud });
     const v = !j.ok ? j.viga : (j.tulemused || []).filter(t => !t.ok).map(t => t.viga)[0];
     if (v) throw new Error(v);
     PT = []; ptSalvesta(); renderPT(); teade(`${muud.length} rida pakkimise ootel (Töölaud)`); laePakArvuti();
   } catch (e) { teade('Ei saanud pakkimisele panna: ' + e.message, true); }
+}
+function ptKontrollNaita() {
+  if (!PM || !PM.rows.length) { teade('Masterlist pole laetud', true); return; }
+  const L = ptErinevused(), K = {}; L.forEach(x => { K[x.mis] = (K[x.mis] || 0) + 1; });
+  $('ptKontrollKast').innerHTML = `<div class="tl-kast"><h3><span>Masterlisti erinevused Ladu andmetega <span class="tl-arv">${L.length}</span> <span class="hall vaike" style="font-weight:400">${Object.keys(K).map(k => k + ': ' + K[k]).join(' · ')}</span></span><button class="nupp" id="ptKontrollKopeeri">Kopeeri</button></h3>
+    ${L.length ? `<table class="tabel"><tr><th>Grupp</th><th>Kood</th><th>Tooraine / nimi</th><th>Mis</th><th>Erinevus</th></tr>${L.slice(0, 600).map(x => `<tr><td class="hall vaike">${esc(x.grupp)}</td><td><b>${esc(x.kood)}</b></td><td class="vaike">${esc(x.nimi)}</td><td>${esc(x.mis)}</td><td>${esc(x.tekst)}</td></tr>`).join('')}</table>${L.length > 600 ? `<p class="hall vaike">Näitan 600 esimest, ülejäänud tuleb Kopeeri nupuga.</p>` : ''}` : '<p class="hall">Erinevusi ei leitud.</p>'}</div>`;
+  $('ptKontrollKast').scrollIntoView({ block: 'nearest' });
 }
 function avaPT() { $('ptAken').classList.add('lahti'); renderPT(); laePakMaster(); }
 $('ptNupp').addEventListener('click', () => { if (SEADED) avaPT(); });
@@ -9389,6 +9468,7 @@ $('ptUuenda').addEventListener('click', () => laePakMaster(true));
 const ptAken = $('ptAken');
 ptAken.addEventListener('input', e => {
   if (e.target.id === 'ptOtsi') ptValiguTulemus();
+  else if (e.target.dataset.ptkom) { const r = PT.find(x => x.id === e.target.dataset.ptkom); if (r) { r.kom = e.target.value; ptSalvesta(); } }
   else if (e.target.dataset.ptkogus) { const r = PT.find(x => x.id === e.target.dataset.ptkogus); if (r) { r.kogus = e.target.value.trim() === '' ? '' : nr(e.target.value); ptSalvesta(); } }
 });
 ptAken.addEventListener('change', e => {
@@ -9406,7 +9486,7 @@ ptAken.addEventListener('keydown', e => {
   if (e.target.dataset && e.target.dataset.ptkogus && e.key === 'Enter') { e.preventDefault(); const i = [...ptAken.querySelectorAll('[data-ptkogus]')]; const j = i.indexOf(e.target); (i[j + 1] || $('ptOtsi') || e.target).focus(); }
 });
 ptAken.addEventListener('click', e => {
-  const t = e.target.closest('[data-ptvali],[data-ptkustuta],#ptKleebi,#ptKleebiOk,#ptPdfNupp,#ptPrindi,#ptSaada,#ptTuhjenda'); if (!t) return;
+  const t = e.target.closest('[data-ptvali],[data-ptkustuta],#ptKontroll,#ptKontrollKopeeri,#ptKleebi,#ptKleebiOk,#ptPdfNupp,#ptPrindi,#ptSaada,#ptTuhjenda'); if (!t) return;
   if (t.dataset.ptvali !== undefined) { ptLisaMasterRida($('ptTulemus')._L[+t.dataset.ptvali]); return; }
   if (t.dataset.ptkustuta) { PT = PT.filter(r => r.id !== t.dataset.ptkustuta); ptSalvesta(); renderPT(); return; }
   if (t.id === 'ptKleebi') { const k = $('ptKleebiKast'); k.style.display = k.style.display === 'none' ? 'block' : 'none'; return; }
@@ -9418,6 +9498,8 @@ ptAken.addEventListener('click', e => {
   if (t.id === 'ptPdfNupp') { $('ptPdf').click(); return; }
   if (t.id === 'ptPrindi') { ptPrindi(); return; }
   if (t.id === 'ptSaada') { ptSaada(); return; }
+  if (t.id === 'ptKontroll') { ptKontrollNaita(); return; }
+  if (t.id === 'ptKontrollKopeeri') { const L = ptErinevused(); const txt = L.map(x => [x.grupp, x.kood, x.nimi, x.mis, x.tekst].join('\t')).join('\n'); navigator.clipboard.writeText(txt).then(() => teade('Kopeeritud (' + L.length + ' rida)'), () => teade('Ei saanud kopeerida', true)); return; }
   if (t.id === 'ptTuhjenda') { if (confirm('Tühjendan töölaua read?')) { PT = []; ptSalvesta(); renderPT(); } }
 });
 </script>
