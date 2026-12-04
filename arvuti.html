@@ -4547,6 +4547,7 @@ const UUENDUSED = [
   { v: '2.82', kp: '04.12.2026', nimi: 'Pakkimise töölaua sorteerimine sildi värvi järgi, masterlistis puuduvad tooted',
     lisati: ['Pakkimise töölaua list ja tööleht on sorteeritud: sildi värv (koti kleebis, tükist pakki puhul paki kleebis), siis kaubagrupp, siis nimetus. Iga värvi ees on pealkirjarida „Sildi värv: …“; masterlistis puuduvad tooted on lõpus.',
              'Otsing leiab ka tooted, mida masterlistis pole (Ladu toodete seast, märge „pole masterlistis“); neid saab lisada käsitsi, pakendiinfot neil pole.',
+             'Kui masterlistis on „Tk pakis“ tühi (nt A2/A4 pakid), võetakse tükkide arv nimetusest („200TK/PK“), nii et kalkulatsioon „= N kotti“ töötab ka roostevabadel kruvidel.',
              'Igal real oma kommentaari lahter: see tuleb tööleheta nimetuse alla ja läheb „Alusta pakkimist“ korral pakkimise nimekirja märkusesse.',
              'Pikad numbrikoodid (vahekande 18-kohalised eesnullidega) leitakse masterlistist nii eesnullidega kui ilma.'],
     kasutus: ['Muutub ainult arvuti.html ja sw.js, Apps Scripti uuesti paigaldada pole vaja.'] },
@@ -9279,15 +9280,20 @@ function ptSorteeritud() {
 }
 const ptSiltPais = (r, eel) => { const f = pmLeia(r.kood); const t = f ? (ptSilt(r) || 'sildi värv puudub') : 'masterlistis puudub'; return !eel || ptSiltTekst(eel) !== t ? t : null; };
 const ptSiltTekst = r => { const f = pmLeia(r.kood); return f ? (ptSilt(r) || 'sildi värv puudub') : 'masterlistis puudub'; };
+// tükke kotis/pakis: veerg „Tk kotis“/„Tk pakis“; kui tühi (nt A2/A4 pakid), siis nimetusest „200TK/PK“, „25TK“
+function pmTk(m, mis) {
+  const v = nr(m[mis === 'kott' ? 'Tk kotis' : 'Tk pakis']); if (v > 0) return v;
+  const x = /(\d+)\s*TK/i.exec(String(m[mis === 'kott' ? 'KOTT nimetus' : 'PAKK nimetus'] || '')); return x ? +x[1] : 0;
+}
 // kogus (tooraine ühikutes) -> tükke, kotte, pakke
 function ptArvuta(r, m) {
   m = m || (pmLeia(r.kood) || {}).m; if (!m) return null;
-  const tk = nr(m['Tk kotis']), pk = nr(m['Tk pakis']), kg = nr(r.kogus);
+  const tk = pmTk(m, 'kott'), pk = pmTk(m, 'pakk'), kg = nr(r.kogus);
   let tuki = r.viis === 'pakk-kott' ? kg * pk : kg;
   const kotte = tk > 0 && r.viis !== 'tukk-pakk' ? tuki / tk : null, pakke = r.viis === 'tukk-pakk' ? (pk > 0 ? tuki / pk : null) : r.viis === 'pakk-kott' ? kg : null;
   return { tuki, kotte, pakke, tk, pk };
 }
-const ptTekst = (a, viis) => !a ? '' : viis === 'tukk-pakk' ? (a.pakke == null ? 'pakis tk puudub' : '= ' + fmt(a.pakke) + ' pakki') : (a.kotte == null ? 'kotis tk puudub' : '= ' + fmt(a.kotte) + ' kotti');
+const ptTekst = (a, viis) => !a ? '' : viis === 'tukk-pakk' ? (a.pakke == null ? 'pakis tk puudub' : '= ' + fmt(a.pakke) + ' pakki') : viis === 'pakk-kott' && !(a.pk > 0) ? 'paki tk puudub' : (a.kotte == null ? 'kotis tk puudub' : '= ' + fmt(a.kotte) + ' kotti');
 const ptMurd = (a, viis) => a && ((viis === 'tukk-pakk' ? a.pakke : a.kotte) % 1 > 1e-6);
 const pmKoodiSilt = m => `${m['KOTT kood'] ? 'KOTT ' + esc(m['KOTT kood']) : ''}${m['PAKK kood'] ? ' · PAKK ' + esc(m['PAKK kood']) : ''}`;
 // asukoht: tooraine (pakist kotti -> PAKK) kohad Paigutuses; kui pole, toote enda koht
@@ -9313,7 +9319,7 @@ const ptAvatud = () => $('ptAken').classList.contains('lahti');
 function ptLisa(kood, kogus, viis) {
   kood = normKood(kood); if (!kood) return null;
   const f = pmLeia(kood);
-  const r = { id: ptId(), kom: '', kood, kogus: kogus > 0 ? kogus : '', viis: viis || (f && f.m && !nr(f.m['Tk kotis']) && nr(f.m['Tk pakis']) ? 'tukk-pakk' : 'tukk-kott') };
+  const r = { id: ptId(), kom: '', kood, kogus: kogus > 0 ? kogus : '', viis: viis || (f && f.m && !pmTk(f.m, 'kott') && pmTk(f.m, 'pakk') ? 'tukk-pakk' : 'tukk-kott') };
   PT.push(r); return r;
 }
 function ptOtsi(q) {
