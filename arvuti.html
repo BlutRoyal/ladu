@@ -93,6 +93,7 @@ aside { width: 350px; flex: none; display: flex; flex-direction: column; border-
 .tase.fluid { border-left: 4px solid var(--kol-joon); background: var(--kollane); }
 .pesa { display: flex; gap: 2px; min-height: 56px; }
 .pesa.fluid { padding: 2px; border-radius: 6px; background: var(--kollane); }
+.pesa.konflikt { outline: 2px solid var(--punane); outline-offset: -2px; border-radius: 6px; padding: 2px; }   /* 2.80 topelt */
 .pesa.toor { outline: 3px dashed #d98a1c; outline-offset: -2px; border-radius: 6px; position: relative; }   /* TOORAINE */
 .pesa.toor::after { content: 'T'; position: absolute; top: 1px; right: 3px; font-size: 10px; font-weight: 800; color: #fff; background: #d98a1c; border-radius: 4px; padding: 0 3px; }
 .silt.tooraine { color: #a85d00; }
@@ -3686,7 +3687,7 @@ function renderValitud() {
       <span class="hall vaike">${vp ? 'Kast:' : 'Alus:'}</span>
       <button class="nupp" data-k="1" aria-pressed="${k === 1}">${vp ? '½ pool' : '½ pool-alus'}</button>
       <button class="nupp" data-k="2" aria-pressed="${k === 2}">${vp ? 'terve' : 'täisalus'}</button>
-      ${VALITUD.koht || (vp && vpS) ? '<button class="nupp ohtlik" data-tegevus="eemalda" title="Delete-klahv">Eemalda siit</button>' : ''}
+      ${VALITUD.koht || (vp && vpS) || suurSeosed(t.kood).length ? '<button class="nupp ohtlik" data-tegevus="eemalda" title="Delete-klahv">Eemalda siit</button>' : ''}
     </div>
     ${vp ? `<div class="varvid">
       <button data-varv="-1" class="${c == null ? 'praegu' : ''}" style="background:hsl(${grupiToon(t.grupp)} 55% 78%)" title="Grupi värv">A</button>
@@ -3725,7 +3726,7 @@ const koodWbr = k => esc(k).replace(new RegExp(`(\\d)(?=[${TAHT}])|([${TAHT}])(?
 
 // MITU-TOODET: ajutise koha lahter mitme tootega: kuni 4 rida (printimisel 8), klõps reale valib toote, ⓘ avab täisnimekirja
 const fmtAeg = v => { const d = new Date(v); if (!v || isNaN(d.getTime())) return ''; const p = n => String(n).padStart(2, '0'); return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
-function pesaMitu(koht, list, print, uusP, tr) {
+function pesaMitu(koht, list, print, uusP, tr, topelt) {
   const max = print ? 8 : 4, vp = !!vpOsad(koht), grupp = vp ? UI.gruppVP : UI.gruppL;
   const read = list.slice(0, max).map(x => {
     const t = toode(x.kood) || { kood: x.kood, nimi: '', grupp: '' };
@@ -3738,7 +3739,7 @@ function pesaMitu(koht, list, print, uusP, tr) {
   }).join('');
   const jaak = list.length - max;
   const lisa = print ? (jaak > 0 ? `<div class="ml-lisa">+${jaak} toodet</div>` : '') : `<div class="ml-lisa" data-pesainfo="${koht}" title="Kõik tooted selles kohas">${jaak > 0 ? `+${jaak} · ` : ''}kõik ${list.length} ⓘ</div>`;
-  return `<div class="pesa fluid multi${uusP ? ' uus-p' : ''}${tr ? ' toor' : ''}"${tr ? ` title="Tooraine: ${esc(tr.map(x => x.kood).join(', '))}"` : ''}><div class="ml">${read}${lisa}</div></div>`;
+  return `<div class="pesa${topelt ? '' : ' fluid'} multi${topelt ? ' konflikt' : ''}${uusP ? ' uus-p' : ''}${tr ? ' toor' : ''}"${tr ? ` title="Tooraine: ${esc(tr.map(x => x.kood).join(', '))}"` : ''}><div class="ml">${read}${lisa}</div></div>`;
 }
 // KOGUS-MUUTMINE (2.23): admin parandab koha kogust (absoluutne; server logib vana → uus). Madis (ladu) teeb seda telefonis.
 function muudaKogus(kood, koht) {
@@ -3772,6 +3773,8 @@ function pesaHTML(koht, print, uusP) {
   if (k && k.fluid) {   // MITU-TOODET: ajutises kohas võib samal alusel olla mitu toodet, näita kõiki
     const seen = new Map(); [...o.a, ...o.b].forEach(x => { if (!seen.has(x.kood)) seen.set(x.kood, x); });
     if (seen.size > 1) return pesaMitu(koht, [...seen.values()], print, uusP, tr);
+  } else if (!print && terve && o.a.length > 1) {   // TOPELT (2.80): püsikohas on kogemata mitu toodet seotud -> näita kõiki, et saaks valida ja eemaldada
+    return pesaMitu(koht, o.a, print, uusP, tr, true);
   }
   return `<div class="pesa${k && k.fluid ? ' fluid' : ''}${uusP ? ' uus-p' : ''}${tr ? ' toor' : ''}"${tr ? ` title="Tooraine: ${esc(tr.map(x => x.kood).join(', '))}"` : ''}>` + (terve ? poolHTML(o.a, koht, 0, print) : poolHTML(o.a, koht, 0, print) + poolHTML(o.b, koht, 1, print)) + '</div>';
 }
@@ -3997,8 +4000,9 @@ function paiguta(koht, h) {
 function eemaldaValitud() {
   if (vaataAinult()) return;   // MADIS
   if (!VALITUD) return;
-  let kohad = VALITUD.koht ? [VALITUD.koht] : (onVPvaade() ? vpSeosed(VALITUD.kood).map(s => s.koht) : []);
+  let kohad = VALITUD.koht ? [VALITUD.koht] : (onVPvaade() ? vpSeosed(VALITUD.kood) : suurSeosed(VALITUD.kood)).map(s => s.koht);   // 2.80: ka laoplaanil ilma lahtrit valimata
   if (!kohad.length) { teade('Vali riiulilt koht, kust eemaldada', true); return; }
+  if (!VALITUD.koht && kohad.length > 1 && !confirm(`${VALITUD.kood} on ${kohad.length} kohas (${kohad.join(', ')}). Eemaldan kõigist?`)) return;
   muuda({ tegevus: 'muudaPaigutust', eemalda: kohad.map(k => ({ Kood: VALITUD.kood, Asukoht: k })), lisa: [] });
   teade('Eemaldatud: ' + VALITUD.kood + ' ' + kohad.join(', '));
   VALITUD = { kood: VALITUD.kood };
@@ -4529,6 +4533,11 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.80', kp: '04.12.2026', nimi: 'Toote eemaldamine kohalt telefonis, topeltseotud koha lahter',
+    lisati: ['Telefon: asukoha vaates on igal tootel nupp „Eemalda siit“ ka püsikoha puhul (enne ainult ajutisel kohal) ja toote kaardil nupp „Eemalda kohast“ (mitme koha korral küsib, millisest). Enne küsib kinnitust. Nupp „Koht tühi“ teeb endiselt ainult koha täitmise märke.',
+             'Arvuti Paigutamine: kui samale püsikohale on kogemata seotud mitu toodet, näitab lahter neid kõiki (punase raamiga), klõps reale valib selle toote.',
+             'Arvuti: „Eemalda siit“ nupp on olemas ka siis, kui toode on valitud vasakust nimekirjast ja lahtrit pole klõpsatud (mitme koha korral küsib kinnitust).'],
+    kasutus: ['Apps Script tuleb uuesti juurutada (telefon ei saanud varem püsiseost eemaldada). Uuenda index.html, arvuti.html, sw.js ja Veebirakendus.gs.'] },
   { v: '2.79', kp: '02.12.2026', nimi: 'Maardu ja Kauplus 3 laoseis Buumist iga 15 minuti järel',
     lisati: ['Kontori arvuti skript (buum-test\\laoseis.js) loeb Buumi veebireplikaatorist Maardu ja Kauplus 3 koguse ning saadab need Lao Andmetesse. Muutuvad ainult tulbad „Kauplus 3“ ja „Maardu“ nende toodete juures, mis Buumis on. Nimetusi, hindu, Üldkogust ja teisi tulpi ei puututa, uusi tooteid ei lisata (need tulevad edasi Buumi ekspordiga).',
              'Admin vaate päises on „Laoseis Buumist HH:MM“ (viimane õnnestunud saatmine). Kui see on üle tunni vana, on rida punane: kontori arvuti on kinni, magab või tekkis viga (vaata buum-test\\laoseis-logi.txt).',
