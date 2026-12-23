@@ -1476,10 +1476,8 @@ function eemaldaKaardilt(kood) {
 
 function eemaldaSeos(kood, koht) {
   if (!confirm(`Eemaldan ${kood} kohast ${koht}?`)) return;
-  // kui lisamine on veel saatmata, tühista see lihtsalt
-  const i = VALJAS.findIndex(o => o.tegevus === 'lisaSeos' && o.kood === kood && o.asukoht === koht);
-  if (i >= 0) { VALJAS.splice(i, 1); kirjuta(V.valjas, VALJAS); }
-  else lisaValjas({ tegevus: 'eemaldaSeos', kood, asukoht: koht });
+  // 2.83: järjekorrast ei võeta midagi välja (lisamine võib olla juba teel ja siis kaoks järgmine muudatus)
+  lisaValjas({ tegevus: 'eemaldaSeos', kood, asukoht: koht });
   ehitaSeosed(); naita('Eemaldatud'); olek(); renderAktiivne();
 }
 
@@ -1530,9 +1528,7 @@ function tooraineKaardilt(kood) {
 function kusiTooraineAra(kood, koht) {
   kohaTooraine(koht, kood).forEach(x => {
     if (!confirm(`Pesas ${koht} on märgitud tooraine ${x.kood}. Kas see viidi ära?`)) return;
-    const i = VALJAS.findIndex(o => o.tegevus === 'lisaSeos' && o.kood === x.kood && o.asukoht === koht);
-    if (i >= 0) { VALJAS.splice(i, 1); kirjuta(V.valjas, VALJAS); }
-    else lisaValjas({ tegevus: 'eemaldaSeos', kood: x.kood, asukoht: koht });
+    lisaValjas({ tegevus: 'eemaldaSeos', kood: x.kood, asukoht: koht });
     ehitaSeosed();
   });
 }
@@ -3801,7 +3797,7 @@ function pkValjaHtml(raw, valitud) {
   const t = IX && IX.tooted.get(raw) || { kood: raw, nimi: '' };
   const nupp = (k, nimi, silt) => `<button class="rida-tulemus" data-pkvalis="${esc(k)}" style="${valitud === k ? 'border:2px solid var(--esmane,#2a7de1);font-weight:700' : ''}"><b>${esc(k)}</b> ${esc(nimi || '')}${silt ? `<div class="hall vaike">${silt}</div>` : ''}</button>`;
   return `<div class="soovitused" style="margin-top:0">
-      ${pkValjaPakkumised(raw).map(x => nupp(x.kood, x.nimi, /KP$/.test(x.kood) ? 'kott' : /PP$/.test(x.kood) ? 'pakk' : '')).join('')}
+      ${pkValjaPakkumised(raw).map(x => nupp(x.kood, x.nimi, /KP$/.test(x.kood) ? 'pakk' : /PP$/.test(x.kood) ? 'kott' : '')).join('')}
       ${nupp(raw, t.nimi, 'sama toode (jääb tooraineks, nt mutrid ja seibid)')}
       ${valitud && valitud !== raw && !pkValjaPakkumised(raw).some(x => x.kood === valitud) ? nupp(valitud, (IX.tooted.get(valitud) || {}).nimi, 'valitud') : ''}
     </div>
@@ -3863,8 +3859,7 @@ function pkVahenda(kood, koht, kogus) {
     jaak = 0;
   }
   if (jaak === 0 && ajut) {
-    const i = VALJAS.findIndex(o => o.tegevus === 'lisaSeos' && o.kood === kood && o.asukoht === koht);
-    if (i >= 0) { VALJAS.splice(i, 1); kirjuta(V.valjas, VALJAS); } else lisaValjas({ tegevus: 'eemaldaSeos', kood, asukoht: koht });
+    lisaValjas({ tegevus: 'eemaldaSeos', kood, asukoht: koht });
   } else lisaValjas({ tegevus: 'kogusKohal', kood, asukoht: koht, kogus: jaak, vana: q0 === null ? '' : q0 });
   ehitaSeosed();
 }
@@ -3932,7 +3927,7 @@ function pkKlikk(d) {
       pkMuuda({ op: 'seis', id: x.id, seis: 'paigutatud' });
       naita(`${valja}: pakitud kaup võetud, vali koht`); renderPakkimine();
       const vt = IX.tooted.get(valja) || {};
-      pgAvaToode(valja, /PP$/.test(valja) || /^pakk$/i.test(String(vt.uhik || '')));   // mitu alust ainult pakkidel, mitte kottidel   // Paiguta VÄLJUV toode (2.49): omale kohale või, kui koht on täis, ajutisele
+      pgAvaToode(valja, /KP$/.test(valja) || /^pakk$/i.test(String(vt.uhik || '')));   // mitu alust ainult pakkidel, mitte kottidel   // Paiguta VÄLJUV toode (2.49): omale kohale või, kui koht on täis, ajutisele
     };
     if (x.valja) edasi(x.valja);
     else pkValjaVorm(x, kood => { pkMuuda({ op: 'valja', id: x.id, valja: kood }); edasi(kood); });   // väljuv toode märkimata (nt arvutist lisatud rida)

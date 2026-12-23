@@ -3364,6 +3364,10 @@ async function laeAndmed(teavita) {
 }
 
 let saadab = false, MITU_TOOTAB = true;
+// 2.83: server hõivatud või ühendus katkes -> muudatus jääb järjekorda ja proovitakse ise uuesti (nagu telefonis 2.52)
+const ajutineViga = v => /hõivatud|proovi uuesti/i.test(String(v || ''));
+let saadaTaimer = null;
+function saadaHiljem(ms) { clearTimeout(saadaTaimer); saadaTaimer = setTimeout(saada, ms); }
 async function saada() {
   if (saadab || !VALJAS.length || !SEADED) return;
   saadab = true; olek();
@@ -3379,20 +3383,44 @@ async function saada() {
         tulemused = j.tulemused;
       }
       let vigu = 0;
-      pakk.forEach((op, i) => {
+      // esimene ajutise veaga muudatus ja kõik pärast seda jäävad järjekorda (server teeb need uuesti ohutult)
+      const ajutine = tulemused.findIndex(j => j && !j.ok && ajutineViga(j.viga));
+      const tehtud = ajutine === -1 ? pakk : pakk.slice(0, ajutine);
+      tehtud.forEach((op, i) => {
         const j = tulemused[i] || { ok: false, viga: 'vastus puudub' };
         if (!j.ok) { vigu++; teade('Salvestamine ebaõnnestus: ' + j.viga, true); }
         else rakenda(ANDMED, op.paring);
       });
-      VALJAS.splice(0, pakk.length);
+      VALJAS.splice(0, tehtud.length);
       kirjuta(V.valjas, VALJAS); salvestaAndmed();
-      if (pakk.some(op => op.paring.tegevus === 'salvestaAsukohad')) ehitaKoik();   // MOODUD-KOHAD: uued read laoplaanile
+      if (tehtud.some(op => op.paring.tegevus === 'salvestaAsukohad')) ehitaKoik();   // MOODUD-KOHAD: uued read laoplaanile
       else if (vigu) { ehitaSeosed(); renderKoik(); }
       VIGA = '';
+      if (ajutine !== -1) { VIGA = 'server hõivatud, proovin uuesti'; saadaHiljem(5000); break; }
     }
   } catch (e) {
+    if (!e.lopp) saadaHiljem(30000);
     VIGA = 'ühendus: ' + (e.name === 'AbortError' ? 'aegus' : e.message);
   } finally { saadab = false; olek(); }
+}
+
+// 2.83: teisaldatud toote kogus uude kohta (sama reegel serveris, muudaPaigutust): üks vana koht -> sama kogus,
+// mitu vana kohta üheks -> summa, mitu paari -> samas järjekorras; kui mõni on teadmata, jääb teadmata.
+const kogusVoi = v => v === undefined || v === null || v === '' || !isFinite(Number(v)) ? null : Number(v);
+function teisaldaKogus(P, p) {
+  const vanad = new Map(), uusi = new Map(), jrk = new Map();
+  (p.eemalda || []).forEach(o => {
+    const k = normKood(o.Kood), l = vanad.get(k) || vanad.set(k, []).get(k);
+    P.forEach(x => { if (normKood(x.Kood) === k && normKoht(x.Asukoht) === normKoht(o.Asukoht) && !l.includes(x)) l.push(x); });
+  });
+  (p.lisa || []).forEach(o => { const k = normKood(o.Kood); uusi.set(k, (uusi.get(k) || 0) + 1); });
+  return kood => {
+    const l = vanad.get(kood) || [], j = jrk.has(kood) ? jrk.get(kood) + 1 : 0; jrk.set(kood, j);
+    const yks = x => ({ Kogus: x.Kogus, 'Koguse aeg': x['Koguse aeg'] });
+    if (uusi.get(kood) > 1) return l.length === uusi.get(kood) ? yks(l[j]) : {};
+    if (!l.length || l.some(x => kogusVoi(x.Kogus) === null)) return {};
+    return l.length === 1 ? yks(l[0]) : { Kogus: Math.round(l.reduce((s, x) => s + Number(x.Kogus), 0) * 1000) / 1000, 'Koguse aeg': new Date().toISOString() };
+  };
 }
 
 // Rakenda päring andmete koopiale (sama loogika mis serveris)
@@ -3401,11 +3429,17 @@ function rakenda(A, p) {
   if (p.tegevus === 'muudaPaigutust') {
     const vp = (k, a) => normKood(k) + '|' + normKoht(a);
     const kustu = new Set((p.eemalda || []).map(o => vp(o.Kood, o.Asukoht)));
+    const kaasa = teisaldaKogus(A.paigutus || [], p);
     const P = (A.paigutus || []).filter(x => !kustu.has(vp(x.Kood, x.Asukoht)));
     (p.lisa || []).forEach(o => {
       const i = P.findIndex(x => vp(x.Kood, x.Asukoht) === vp(o.Kood, o.Asukoht));
       const uus = { Kood: normKood(o.Kood), Asukoht: normKoht(o.Asukoht), Liik: o.Liik || 'püsiv', Pool: o.Pool || '' };
-      if (i >= 0) P[i] = Object.assign({}, P[i], uus); else P.push(uus);
+      const kg = kaasa(uus.Kood);
+      if (i < 0) P.push(Object.assign(uus, kg));
+      else {
+        const oli = kogusVoi(P[i].Kogus), tuli = kogusVoi(kg.Kogus);
+        P[i] = Object.assign({}, P[i], uus, oli !== null && tuli !== null ? { Kogus: Math.round((oli + tuli) * 1000) / 1000, 'Koguse aeg': new Date().toISOString() } : {});
+      }
     });
     A.paigutus = P;
   } else if (p.tegevus === 'kogusKohal') {   // KOGUS-MUUTMINE
@@ -3436,7 +3470,7 @@ function muuda(...paringud) {
 }
 
 // SERVERIVERSIOON (2.52): leht ütleb adminile, kui juurutatud Apps Script on vanem kui see leht vajab
-const VAJALIK_SERVER = '2.81';   // 2.81: pakkimise masterlist (pakMaster); 2.55: lisaribakoodid; 2.54: poe loenduse kiirus
+const VAJALIK_SERVER = '2.83';   // 2.83: auditi pakett 1; 2.81: pakkimise masterlist (pakMaster); 2.55: lisaribakoodid; 2.54: poe loenduse kiirus
 let SERVER_HOIATATUD = false;
 function serveriKontroll(p) {
   if (SERVER_HOIATATUD || !p || p.roll !== 'admin') return;
@@ -4545,6 +4579,17 @@ $('nrAken').addEventListener('mousedown', e => { if (e.target === $('nrAken')) $
 
 /* ---------- UUENDUSED: patch notes (uus kirje ette; lisati = mis tuli, kasutus = kuidas) ---------- */
 const UUENDUSED = [
+  { v: '2.83', kp: '23.12.2026', nimi: 'Auditi parandused: kogused ja muudatused ei kao',
+    lisati: ['Toote teisaldamisel arvutis (ka püstakute vahetamisel ja „Teisalda plaan siia“) tuleb kogus uude kohta kaasa. Kui toode oli mitmes väikepakendi kohas ja läheb ühte, liidetakse kogused.',
+             'Kui server on hõivatud, jääb arvutis tehtud muudatus järjekorda ja saadetakse ise uuesti (varem kadus).',
+             'Telefon: kui eemaldad toote kohast kohe pärast lisamist, ei kao enam järgmine saatmata muudatus.',
+             'Telefoni „Läks pakkimisse“ vormis on nüüd õigesti: …KP = pakk, …PP = kott.',
+             'Server salvestab muudatused enne, kui laseb järgmise inimese kirjutama, nii et kaks inimest ei kirjuta teineteise ridu üle.',
+             'Öine varukoopia sisaldab ka lehti Pakkimine, Pakkimise masterlist, Poe mahutavus, Poe loendus, Lisaribakoodid ja inventuuri arhiivilehti.',
+             'Pikkade nimekirjade kustutamine on kiirem.'],
+    kasutus: ['Paigalda uus Veebirakendus.gs ja tee uus juurutus.',
+              'Lõpetatud komplekteerimise nimekirja ridu (✎ Rida) muudab ja eemaldab nüüd ainult admin; ladu-roll saab avatud nimekirju muuta nagu enne.',
+              'Lukus inventuuriseansi ridu ei saa enam muuta ka teise seansi kaudu.'] },
   { v: '2.82', kp: '04.12.2026', nimi: 'Pakkimise töölaua sorteerimine sildi värvi järgi, masterlistis puuduvad tooted',
     lisati: ['Pakkimise töölaua list ja tööleht on sorteeritud: sildi värv (koti kleebis, tükist pakki puhul paki kleebis), siis kaubagrupp, siis nimetus. Iga värvi ees on pealkirjarida „Sildi värv: …“; masterlistis puuduvad tooted on lõpus.',
              'Otsing leiab ka tooted, mida masterlistis pole (Ladu toodete seast, märge „pole masterlistis“); neid saab lisada käsitsi, pakendiinfot neil pole.',
@@ -7831,7 +7876,7 @@ function vkErinevused(n) {
 function vkErinTekst(id) { const n = KOG.find(x => x.id === id); return n ? vkErinevused(n).tekst : ''; }
 async function buumTukid(fail) {
   const lib = await laePdfJs();
-  const doc = await lib.getDocument({ data: new Uint8Array(await fail.arrayBuffer()) }).promise;
+  const doc = await lib.getDocument({ data: new Uint8Array(await fail.arrayBuffer()), isEvalSupported: false }).promise;
   const tk = [];
   for (let lk = 1; lk <= doc.numPages; lk++) {
     const c = await (await doc.getPage(lk)).getTextContent();
@@ -8286,6 +8331,9 @@ function krAva(nid, rid) {
   $('krNimi').textContent = n.nimi;
   $('krVaja').value = r.vaja ? String(r.vaja).replace('.', ',') : ''; $('krVotetud').value = r.votetud == null ? '' : String(r.votetud).replace('.', ',');
   $('krPakKogus').value = String(r.votetud != null && r.votetud > 0 ? r.votetud : r.vaja || '').replace('.', ','); $('krPakViis').value = '';
+  // 2.83: lõpetatud nimekirja ridu muudab ainult admin (server keelab ka); pakkimisele saata saab ikka
+  const lukus = onLadu() && (n.olek === 'valmis' || n.olek === 'arhiiv');
+  ['krVaja', 'krVotetud', 'krSalvesta', 'krEemalda'].forEach(id => { $(id).disabled = lukus; $(id).title = lukus ? 'Lõpetatud nimekirja muudab admin' : ''; });
   $('krAken').classList.add('lahti');
 }
 async function krMuudatus(m, ok) {
